@@ -165,11 +165,11 @@ export default function Home() {
 
             {spares.some(x => Object.keys(x.map).length > 0) && (
               <section className="spare">
-                <h3>Added in spare columns</h3>
+                <h3>Added in ADD columns</h3>
                 {spares.map((x, i) => Object.keys(x.map).length > 0 && (
                   <p key={i}>{pages.length > 1 && <b>Sheet {i + 1}: </b>}
                     {Object.entries(x.map).map(([label, col]) => <span className="chip" key={label}>{col} · {label}</span>)}
-                    {x.overflow.length > 0 && <span className="chip other">{x.overflow.length} more written as text in column AS</span>}
+                    {x.overflow.length > 0 && <span className="chip other">{x.overflow.length} more written as text in column BI</span>}
                   </p>
                 ))}
               </section>
@@ -178,7 +178,7 @@ export default function Home() {
             {unlisted.length > 0 && (
               <section className="notice">
                 <h3>{unlisted.length} product{unlisted.length > 1 ? "s are" : " is"} not on your list</h3>
-                <span>They are added automatically in a spare column (H to N). If one belongs in an existing column instead, choose it here.</span>
+                <span>Unmatched products go into the ADD section (columns BG and BH). If one belongs in a listed product section instead, choose it here.</span>
                 {unlisted.map(t => (
                   <div className="row" key={t}>
                     <span>{t}</span>
@@ -246,7 +246,9 @@ export default function Home() {
                   <div className="chips">
                     {lines.map((l, i) => l.ignored
                       ? <span className="chip skip" key={i}>{l.title.split(" | ")[0]} <b>× {l.qty}</b> not on sheet</span>
-                      : l.spare
+                    : l.how === "automatic"
+                      ? <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span>
+                    : l.spare
                         ? <span className="chip other" key={i}>{l.spare} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b> spare column</span>
                         : <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span>)}
                   </div>

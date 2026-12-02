@@ -1,9 +1,9 @@
-﻿import JSZip from "jszip";
+import JSZip from "jszip";
 import * as XLSX from "xlsx";
 import Papa from "papaparse";
 
 export type Row = Record<string, string>;
-export type Item = { title: string; qty: number };
+export type Item = { title: string; qty: number; variant?: string };
 export type Order = {
   order: string;
   area: string;
@@ -30,8 +30,8 @@ export type Template = {
   families: Map<string, string>;
 };
 /** One product line of an order, and where it landed. */
-export type Line = { title: string; qty: number; entree: boolean; size?: string; header?: string; ignored?: boolean; /** product with no column of its own: goes in a spare column */ spare?: string; how: "template" | "family" | "saved" | "none" };
-/** `spare` lines go in the empty product columns H to N; `unlisted` is products found on no list at all. */
+export type Line = { title: string; variant?: string; qty: number; entree: boolean; size?: string; header?: string; ignored?: boolean; /** product with no column of its own: goes in the ADD section */ spare?: string; how: "template" | "family" | "saved" | "automatic" | "none" };
+/** `spare` lines go in the ADD section; `unlisted` is products found on no list at all. */
 export type Placed = { order: Order; cells: Record<string, number | string>; lines: Line[]; spare: Line[]; unlisted: Line[] };
 /** One upload. Once added, a batch is never changed by later uploads. */
 export type Batch = { id: string; at: string; fileName: string; orders: Order[]; skipped: number };
@@ -39,10 +39,10 @@ export type Batch = { id: string; at: string; fileName: string; orders: Order[];
 export const FIRST_ROW = 4;
 export const LAST_ROW = 32; // 29 order rows per page
 export const ROWS_PER_PAGE = LAST_ROW - FIRST_ROW + 1;
-/** The blank, rotated header columns in the template where products without a column of their own are added. */
-export const SPARE_COLUMNS = ["H", "I", "J", "K", "L", "M", "N"];
-/** If a page needs more spare columns than that, the rest is written as text here so no order is ever dropped. */
-export const OTHER_COLUMN = "BH";
+/** Blank ADD columns for products which do not match a defined product section. */
+export const SPARE_COLUMNS = ["BG", "BH"];
+/** Additional unmatched products are preserved as text in the final ADD column. */
+export const OTHER_COLUMN = "BI";
 /** Not seafood or food: gift cards, merchandise, fees and tools are never added to the sheet. */
 const NON_PRODUCT = /gift card|hoodie|greenfish cap|service fee|turtle programme|test product|courier|braai tong|oyster knife|chopsticks|sushi mat|sauce dish/i;
 
@@ -61,8 +61,10 @@ export const norm = (s: string) =>
     .toLowerCase().replace(/\s+/g, " ").replace(/\s*\|\s*/g, " | ").trim();
 const isEntree = (s: string) => /entr[eé]e/i.test(s.normalize("NFC"));
 const sizeFrom = (s: string): string | undefined => {
-  const text = s.toUpperCase();
-  const xlarge = /\b(X{2,5})\s*(?:X\s*)?LARGE\b/.exec(text);
+  const text = s.toUpperCase().replace(/[‐‑‒–—_-]/g, " ").replace(/\s+/g, " ");
+  const numbered = /\b([2-5])\s*X\s*(?:LARGE|L)\b/.exec(text);
+  if (numbered) return `${"x".repeat(Number(numbered[1]))}l`;
+  const xlarge = /\b(X{1,5})\s*LARGE\b/.exec(text);
   if (xlarge) return `${"x".repeat(xlarge[1].length)}l`;
   const compact = /\b(XXXXXL|XXXXL|XXXL|XXL|XL)\b/.exec(text);
   if (compact) return compact[1].toLowerCase();
@@ -104,8 +106,10 @@ export function groupOrders(rows: Row[]): Order[] {
     o.zip ||= g(r, "Shipping Zip").replace(/^'/, "");
     o.customer ||= g(r, "Shipping Name") || g(r, "Billing Name");
     const title = g(r, "Lineitem name");
-    const qty = parseFloat(r["Lineitem quantity"] || "0");
-    if (title && qty) o.items.push({ title, qty });
+    const variant = g(r, "Lineitem variant") || g(r, "Variant");
+    const rawQty = g(r, "Lineitem quantity").replace(/,/g, "");
+    const qty = rawQty && /^-?\d+(?:\.\d+)?$/.test(rawQty) ? Number(rawQty) : 0;
+    if (title && Number.isFinite(qty) && qty !== 0) o.items.push({ title, qty, variant: variant || undefined });
   }
   for (const o of orders.values()) {
     // A collection is any order whose shipping method says so, or that has no street address at all.
@@ -206,35 +210,42 @@ function productDetails(title: string): string {
   return [...new Set(found)].join(" · ");
 }
 
-const DYNAMIC_SLOTS: Record<string, string[]> = {
+type DynamicBucket = "FRESH" | "LIVE" | "FROZEN" | "PRAWNS" | "PREM" | "SKIN" | "MEAT" | "JAP";
+const DYNAMIC_SLOTS: Record<DynamicBucket, string[]> = {
   FRESH: ["D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N"],
-  FROZEN: ["T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD"],
-  PREM: ["AS", "AT", "AU", "AV"],
-  SKIN: ["AW", "AX", "AY", "AZ"],
-  MEAT: ["BA", "BB", "BC", "BD"],
-  JAP: ["BE", "BF", "BG"],
+  LIVE: ["O", "P", "Q"],
+  FROZEN: ["R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "AI"],
+  PRAWNS: ["AJ", "AK", "AL", "AM", "AN", "AO"],
+  PREM: ["AP", "AQ", "AR", "AS", "AT"],
+  SKIN: ["AU", "AV", "AW", "AX"],
+  MEAT: ["AY", "AZ", "BA", "BB"],
+  JAP: ["BC", "BD", "BE", "BF"],
 };
 
-function categoryFor(title: string): keyof typeof DYNAMIC_SLOTS | undefined {
+function categoryFor(title: string): DynamicBucket | undefined {
   const text = title.toUpperCase();
-  // Route premium pack ranges, not products whose marketing name merely contains "Premium".
-  if (/\bPREMIUM\s+(?:PORTION|FILLET)\s+RANGE\b|\bPREMIUM\s+PACK\b/.test(text)) return "PREM";
+  if (/\bPRAWNS?\b/.test(text)) return "PRAWNS";
+  // Keep product forms in their own sections, even when their titles also say fresh or frozen.
+  if (/\bPREMIUM\s+(?:PORTION|FILLET)\s+RANGE\b|\bPREMIUM\s+PACK\b|\bPREM\s+(?:PORTION|FILLET|PACK)\b/.test(text)) return "PREM";
   if (/\bSKIN\s*PACK\b/.test(text)) return "SKIN";
-  // Do not treat seafood sold as "tail meat" as a cured-meat product.
+  // Seafood sold as tail meat stays seafood; MEAT is for cured meat products.
   if (/\b(PRAWN|CRAB|LOBSTER|MUSSEL|OYSTER|SCALLOP|SQUID|OCTOPUS)\b.*\bMEAT\b/.test(text)) return undefined;
   if (/\bCURED\s*MEAT\b|\bSAUSAGE\b|\bSALAMI\b|\bBACON\b|\bHAM\b|\bPASTRAMI\b|\bVENISON\s+(?:MINCE|BURGER|BOEREWORS)\b/.test(text)) return "MEAT";
   if (/\bJAPANESE\b|\bSUSHI\b|\bSASHIMI\b|\bNORI\b|\bWASABI\b|\bMISO\b/.test(text)) return "JAP";
   return undefined;
 }
 function isFishProduct(title: string): boolean {
-  return /\b(FISH|FILLET|STEAK|SALMON|TUNA|HAKE|KINGKLIP|YELLOWTAIL|SNOEK|SOLE|TROUT|SARDINE|MARLIN|MOONFISH|DORADO|STUMPNOSE|KABELJOU|BASS|GURNARD|SAILFISH|BUTTERFISH|MONKFISH)\b/i.test(title);
+  return /\b(FISH|FILLET|STEAK|SALMON|TUNA|HAKE|KINGKLIP|YELLOWTAIL|SNOEK|SOLE|TROUT|SARDINE|MARLIN|MOONFISH|DORADO|STUMPNOSE|KABELJOU|BASS|GURNARD|SAILFISH|BUTTERFISH|MONKFISH|OYSTERS?|MUSSELS?|ABALONE)\b/i.test(title);
 }
 
-function dynamicBucket(title: string): string | undefined {
+function dynamicBucket(title: string): DynamicBucket | undefined {
   const text = title.toUpperCase();
   const fresh = /\bFRESH\b/.test(text);
   const frozen = /\bFROZEN\b/.test(text);
+  const live = /\bLIVE\b/.test(text);
   const fish = isFishProduct(title);
+  // The three live products on the new template are Fresh Oysters, Mussels and Abalone.
+  if ((fresh || live) && /\b(OYSTERS?|MUSSELS?|ABALONE)\b/.test(text)) return "LIVE";
   // A Fresh tuna sushi block is a fresh-fish item, not a JAP-section product.
   if (fish && fresh && /\bSUSHI\s*BLOCK\b/.test(text)) return "FRESH";
   const special = categoryFor(title);
@@ -246,9 +257,14 @@ function dynamicBucket(title: string): string | undefined {
   return undefined;
 }
 
-function categoryHeading(title: string, bucket: string): string {
-  const base = title.split("|")[0].replace(/\s+/g, " ").trim();
+function categoryHeading(title: string, bucket: DynamicBucket): string {
   const text = title.toUpperCase();
+  if (bucket === "LIVE") {
+    if (/\bOYSTERS?\b/.test(text)) return "FRESH OYSTERS";
+    if (/\bMUSSELS?\b/.test(text)) return "FRESH MUSSELS";
+    return "FRESH ABALONE";
+  }
+  const base = title.split("|")[0].replace(/\s+/g, " ").trim();
   const state = bucket === "FRESH" ? "FR" : bucket === "FROZEN" ? "FZ"
     : /\bFRESH\b/.test(text) ? "FR" : /\bFROZEN\b/.test(text) ? "FZ" : "";
   const category = ["PREM", "SKIN", "MEAT", "JAP"].includes(bucket) ? bucket : "";
@@ -258,6 +274,28 @@ function categoryHeading(title: string, bucket: string): string {
   const room = Math.max(8, max - suffix.length);
   const shortBase = base.length > room ? `${base.slice(0, room - 1).trimEnd()}…` : base;
   return `${shortBase}${suffix}`;
+}
+const routeTitle = (line: Pick<Line, "title" | "variant">) => [line.title, line.variant].filter(Boolean).join(" | ");
+const dynamicKey = (title: string, bucket: DynamicBucket) => `${bucket}|${norm(categoryHeading(title, bucket))}`;
+function allocateDynamic(page: Placed[]) {
+  const columns = new Map<string, string>();
+  const headings = new Map<string, string>();
+  const overflow = new Set<string>();
+  const next: Partial<Record<DynamicBucket, number>> = {};
+  for (const p of page) for (const line of p.lines) {
+    const title = routeTitle(line);
+    const bucket = dynamicBucket(title);
+    if (!bucket) continue;
+    const label = categoryHeading(title, bucket);
+    const key = dynamicKey(title, bucket);
+    if (columns.has(key) || overflow.has(key)) continue;
+    const index = next[bucket] || 0;
+    const col = DYNAMIC_SLOTS[bucket][index];
+    next[bucket] = index + 1;
+    if (col) { columns.set(key, col); headings.set(col, label); }
+    else overflow.add(key);
+  }
+  return { columns, headings, overflow };
 }
 function formatQuantities(lines: Pick<Line, "qty" | "entree" | "size">[]): number | string {
   const totals: Record<string, number> = {};
@@ -280,12 +318,17 @@ export function place(orders: Order[], t: Template, saved: Record<string, string
       // "IGNORE" only means the template has no column for it, so a choice made in the app may fill it in.
       const choice = saved[norm(it.title)];
       if (r.header?.toUpperCase() === "IGNORE" && choice && choice.toUpperCase() !== "IGNORE") r = { header: choice, how: "saved" };
-      const line: Line = { title: it.title, qty: it.qty, entree: isEntree(it.title), size: sizeFrom(it.title), how: r.how, header: r.header };
-      const col = r.header && r.header.toUpperCase() !== "IGNORE" ? columnFor(r.header, it.title, t) : undefined;
+      const line: Line = { title: it.title, variant: it.variant, qty: it.qty, entree: isEntree(routeTitle({ title: it.title, variant: it.variant })), size: sizeFrom(routeTitle({ title: it.title, variant: it.variant })), how: r.how, header: r.header };
+      const bucket = dynamicBucket(routeTitle(line));
+      const col = !bucket && r.header && r.header.toUpperCase() !== "IGNORE" ? columnFor(r.header, it.title, t) : undefined;
       if (col) {
         const grouped = (sums[col] ||= []);
         grouped.push(line);
-      } else if (NON_PRODUCT.test(it.title)) {
+      } else if (bucket) {
+        line.how = "automatic";
+        line.header = categoryHeading(routeTitle(line), bucket);
+        line.spare = spareLabel(it.title); // used only if this section runs out of template columns
+      } else if (NON_PRODUCT.test(routeTitle(line))) {
         line.ignored = true; line.header = "IGNORE";
       } else {
         line.spare = spareLabel(it.title); // no column of its own: add it in a spare column
@@ -306,9 +349,12 @@ export function place(orders: Order[], t: Template, saved: Record<string, string
 export function assignSpare(page: Placed[]) {
   const map: Record<string, string> = {};
   const overflow: string[] = [];
+  const dynamic = allocateDynamic(page);
   for (const p of page) for (const l of p.spare) {
-    if (dynamicBucket(l.title)) continue;
-    const label = l.spare!;
+    const title = routeTitle(l);
+    const bucket = dynamicBucket(title);
+    if (bucket && dynamic.columns.has(dynamicKey(title, bucket))) continue;
+    const label = l.spare || spareLabel(l.title);
     if (map[label] || overflow.includes(label)) continue;
     const free = SPARE_COLUMNS[Object.keys(map).length];
     if (free) map[label] = free; else overflow.push(label);
@@ -319,20 +365,22 @@ export function assignSpare(page: Placed[]) {
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function setCell(xml: string, ref: string, value: string | number): string {
-  const re = new RegExp(`<c r="${ref}"((?:\\s+[A-Za-z:]+="[^"]*")*)\\s*(?:/>|>[\\s\\S]*?</c>)`);
+  const re = new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?c) r="${ref}"((?:\\s+[A-Za-z:]+="[^"]*")*)\\s*(?:/>|>[\\s\\S]*?</(?:[A-Za-z_][\\w.-]*:)?c>)`);
   const m = re.exec(xml);
   if (!m) throw new Error(`Template cell ${ref} not found`);
-  const attrs = m[1].replace(/\s+t="[^"]*"/, "");
+  const tag = m[1];
+  const prefix = tag.includes(":") ? `${tag.split(":")[0]}:` : "";
+  const attrs = m[2].replace(/\s+t="[^"]*"/, "");
   const next = typeof value === "number"
-    ? `<c r="${ref}"${attrs}><v>${value}</v></c>`
-    : `<c r="${ref}"${attrs} t="inlineStr"><is><t xml:space="preserve">${esc(value)}</t></is></c>`;
+    ? `<${tag} r="${ref}"${attrs}><${prefix}v>${value}</${prefix}v></${tag}>`
+    : `<${tag} r="${ref}"${attrs} t="inlineStr"><${prefix}is><${prefix}t xml:space="preserve">${esc(value)}</${prefix}t></${prefix}is></${tag}>`;
   return xml.replace(re, () => next);
 }
 
 export async function fillTemplate(t: Template, page: Placed[], opts: { date: string; pageNo: number; pageCount: number }): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(t.buf, { createFolders: false });
   const wbXml = await zip.file("xl/workbook.xml")!.async("string");
-  const rid = /<sheet [^>]*r:id="([^"]+)"/.exec(wbXml)![1];
+  const rid = /<(?:[A-Za-z_][\w.-]*:)?sheet\b[^>]*r:id="([^"]+)"/.exec(wbXml)![1];
   const rels = await zip.file("xl/_rels/workbook.xml.rels")!.async("string");
   const target = new RegExp(`<Relationship [^>]*Id="${rid}"[^>]*>`).exec(rels)![0];
   const path = "xl/" + /Target="([^"]+)"/.exec(target)![1].replace(/^\/?(xl\/)?/, "");
@@ -353,6 +401,7 @@ export async function fillTemplate(t: Template, page: Placed[], opts: { date: st
       return pieces.join("");
     });
   };
+  const dynamic = allocateDynamic(page);
   const spare = assignSpare(page);
   xml = setCell(xml, "C1", opts.date);
   xml = setCell(xml, "G1", `PAGE:  ${opts.pageNo}  OF  ${opts.pageCount}`);
@@ -360,31 +409,7 @@ export async function fillTemplate(t: Template, page: Placed[], opts: { date: st
   const allDynamicCols = Object.values(DYNAMIC_SLOTS).flat();
   for (const col of allDynamicCols) xml = setCell(xml, `${col}3`, "");
 
-  const assigned = new Map<string, string>();
-  const headings = new Map<string, string>();
-  const nextIndex: Record<string, number> = {};
-  const specialSlots = ["AS", "AT", "AU", "AV", "AW", "AX", "AY", "AZ", "BA", "BB", "BC", "BD", "BE", "BF", "BG"];
-  const usedSpecialSlots = new Set<string>();
-  for (const p of page) for (const line of p.lines) {
-    const bucket = dynamicBucket(line.title);
-    if (!bucket) continue;
-    const label = categoryHeading(line.title, bucket);
-    const key = `${bucket}|${norm(label)}`;
-    if (assigned.has(key)) continue;
-    const index = nextIndex[bucket] || 0;
-    let col: string | undefined = DYNAMIC_SLOTS[bucket][index];
-    let borrowed = false;
-    if (!col && ["PREM", "SKIN", "MEAT", "JAP"].includes(bucket)) {
-      col = specialSlots.find(candidate => !usedSpecialSlots.has(candidate));
-      borrowed = !!col;
-    }
-    if (!col) throw new Error(`All special-category slots are full for this page. Add another product column to the template before downloading.`);
-    nextIndex[bucket] = index + 1;
-    if (specialSlots.includes(col)) usedSpecialSlots.add(col);
-    assigned.set(key, col);
-    headings.set(col, borrowed ? `${bucket} · ${label}` : label);
-  }
-  for (const [col, label] of headings) xml = setCell(xml, `${col}3`, label);
+  for (const [col, label] of dynamic.headings) xml = setCell(xml, `${col}3`, label);
 
   page.forEach((p, i) => {
     const r = FIRST_ROW + i;
@@ -394,11 +419,14 @@ export async function fillTemplate(t: Template, page: Placed[], opts: { date: st
 
     const values = new Map<string, Line[]>();
     for (const line of p.lines) {
-      const bucket = dynamicBucket(line.title);
+      const title = routeTitle(line);
+      const bucket = dynamicBucket(title);
       if (bucket) {
-        const col = assigned.get(`${bucket}|${norm(categoryHeading(line.title, bucket))}`)!;
-        const list = values.get(col) || [];
-        list.push(line); values.set(col, list);
+        const col = dynamic.columns.get(dynamicKey(title, bucket));
+        if (col) {
+          const list = values.get(col) || [];
+          list.push(line); values.set(col, list);
+        }
       } else if (!line.spare && !line.ignored && line.header && line.header.toUpperCase() !== "IGNORE") {
         const col = columnFor(line.header, line.title, t);
         if (col) {
@@ -414,11 +442,19 @@ export async function fillTemplate(t: Template, page: Placed[], opts: { date: st
 
     const overflow: string[] = [];
     for (const label of Object.keys(spare.map)) {
-      const lines = p.spare.filter(l => l.spare === label && !dynamicBucket(l.title));
+      const lines = p.spare.filter(l => {
+        if (l.spare !== label) return false;
+        const bucket = dynamicBucket(routeTitle(l));
+        return !bucket || !dynamic.columns.has(dynamicKey(routeTitle(l), bucket));
+      });
       if (lines.length) xml = setCell(xml, `${spare.map[label]}${r}`, formatQuantities(lines));
     }
     for (const label of spare.overflow) {
-      const lines = p.spare.filter(l => l.spare === label && !dynamicBucket(l.title));
+      const lines = p.spare.filter(l => {
+        if (l.spare !== label) return false;
+        const bucket = dynamicBucket(routeTitle(l));
+        return !bucket || !dynamic.columns.has(dynamicKey(routeTitle(l), bucket));
+      });
       if (lines.length) overflow.push(`${label} ${formatQuantities(lines)}`);
     }
     if (overflow.length) xml = setCell(xml, `${OTHER_COLUMN}${r}`, "OTHER: " + overflow.join("; "));
@@ -432,17 +468,35 @@ const colNum = (l: string) => l.split("").reduce((n, c) => n * 26 + c.charCodeAt
 /** A compact view of one sheet: only the products that were actually ordered become columns. */
 export function compactTable(t: Template, page: Placed[]) {
   const spare = assignSpare(page);
+  const dynamic = allocateDynamic(page);
   const cols = new Map<string, string>(); // column letter -> product name
   for (const p of page) for (const c of Object.keys(p.cells)) cols.set(c, t.headers[c] || c);
+  for (const [col, label] of dynamic.headings) cols.set(col, label);
   for (const [label, letter] of Object.entries(spare.map)) cols.set(letter, label);
   const letters = [...cols.keys()].sort((a, b) => colNum(a) - colNum(b));
   const rows = page.map(p => {
-    const per: Record<string, { q: number; e: number }> = {};
-    for (const l of p.spare) { const x = (per[l.spare!] ||= { q: 0, e: 0 }); if (l.entree) x.e += l.qty; else x.q += l.qty; }
     const values: Record<string, number | string> = { ...p.cells };
+    const dynamicLines = new Map<string, Line[]>();
+    for (const l of p.lines) {
+      const title = routeTitle(l);
+      const bucket = dynamicBucket(title);
+      const col = bucket ? dynamic.columns.get(dynamicKey(title, bucket)) : undefined;
+      if (col) (dynamicLines.get(col) || (dynamicLines.set(col, []), dynamicLines.get(col)!)).push(l);
+    }
+    for (const [col, lines] of dynamicLines) values[col] = formatQuantities(lines);
     const over: string[] = [];
-    for (const [label, x] of Object.entries(per)) {
-      if (spare.map[label]) values[spare.map[label]] = formatQuantities(p.spare.filter(l => l.spare === label)); else over.push(`${label} ${formatQuantities(p.spare.filter(l => l.spare === label))}`);
+    for (const l of p.spare) {
+      const title = routeTitle(l);
+      const bucket = dynamicBucket(title);
+      if (bucket && dynamic.columns.has(dynamicKey(title, bucket))) continue;
+      const label = l.spare || spareLabel(l.title);
+      const lines = p.spare.filter(x => {
+        const xTitle = routeTitle(x);
+        const xBucket = dynamicBucket(xTitle);
+        return (x.spare || spareLabel(x.title)) === label && (!xBucket || !dynamic.columns.has(dynamicKey(xTitle, xBucket)));
+      });
+      if (spare.map[label]) values[spare.map[label]] = formatQuantities(lines);
+      else if (!over.some(x => x.startsWith(`${label} `))) over.push(`${label} ${formatQuantities(lines)}`);
     }
     return { placed: p, values, over };
   });
