@@ -192,7 +192,7 @@ function resolve(title: string, t: Template, saved: Record<string, string>, item
 
 /** The sheet has two NOR SALMON columns: the first sits in the fresh block, the second in the frozen block. */
 function columnFor(header: string, title: string, t: Template): string | undefined {
-  const cols = Object.entries(t.headers).filter(([, h]) => h.toUpperCase() === header.toUpperCase()).map(([c]) => c);
+  const cols = Object.entries(t.headers).filter(([, h]) => norm(h) === norm(header)).map(([c]) => c);
   if (!cols.length) return undefined;
   if (cols.length === 1) return cols[0];
   return /fresh/i.test(title) ? cols[0] : cols[cols.length - 1];
@@ -303,6 +303,11 @@ function allocateDynamic(page: Placed[], t?: Template) {
     const label = categoryHeading(title, bucket);
     const key = dynamicKey(title, bucket);
     if (columns.has(key) || overflow.has(key)) continue;
+    const templateColumn = t && Object.entries(t.headers).find(([, header]) => norm(header) === norm(label))?.[0];
+    if (templateColumn) {
+      columns.set(key, templateColumn);
+      continue;
+    }
     const index = next[bucket] || 0;
     const available = t ? DYNAMIC_SLOTS[bucket].filter(col => !t.headers[col]) : DYNAMIC_SLOTS[bucket];
     const col = available[index];
