@@ -1,7 +1,6 @@
 ﻿"use client";
-import JSZip from "jszip";
 import { useEffect, useMemo, useState } from "react";
-import { Template, Batch, AreaMode, readExport, groupOrders, readTemplate, place, paginate, fillTemplate, assignSpare, compactTable, norm } from "@/lib/greenfish";
+import { Template, Batch, AreaMode, readExport, groupOrders, readTemplate, place, paginate, fillWorkbook, assignSpare, compactTable, norm } from "@/lib/greenfish";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" });
@@ -193,10 +192,7 @@ export default function Home() {
     setError("");
     try {
       const [y, m, d] = date.split("-");
-      const files: Uint8Array[] = [];
-      for (let i = 0; i < pages.length; i++) {
-        files.push(await fillTemplate(tpl, pages[i], { date: `${d}/${m}/${y}`, pageNo: i + 1, pageCount: pages.length }));
-      }
+      const file = await fillWorkbook(tpl, pages, `${d}/${m}/${y}`);
 
       const downloadBlob = (blob: Blob, name: string) => {
         const url = URL.createObjectURL(blob);
@@ -209,16 +205,10 @@ export default function Home() {
         window.setTimeout(() => URL.revokeObjectURL(url), 60000);
       };
 
-      if (files.length === 1) {
-        downloadBlob(
-          new Blob([files[0] as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
-          `Greenfish daily sales ${date}.xlsx`
-        );
-      } else {
-        const archive = new JSZip();
-        files.forEach((bytes, i) => archive.file(`Greenfish daily sales ${date} (page ${i + 1} of ${files.length}).xlsx`, bytes));
-        downloadBlob(await archive.generateAsync({ type: "blob" }), `Greenfish daily sales ${date} (${files.length} pages).zip`);
-      }
+      downloadBlob(
+        new Blob([file as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+        `Greenfish daily sales ${date}.xlsx`
+      );
     } catch (err) {
       console.error("Greenfish sheet download failed:", err);
       setError("Your orders are saved, but the Excel sheet could not be created. Refresh the page and try Download again. If it still fails, contact your Greenfish admin.");

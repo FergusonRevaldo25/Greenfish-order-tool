@@ -506,6 +506,38 @@ export async function fillTemplate(t: Template, page: Placed[], opts: { date: st
   zip.file(path, xml);
   return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 }
+
+/** Build one Excel workbook with a worksheet for each 29-order delivery page. */
+export async function fillWorkbook(t: Template, pages: Placed[][], date: string): Promise<Uint8Array> {
+  if (!pages.length) throw new Error("There are no order pages to export.");
+  const rendered: Uint8Array[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    rendered.push(await fillTemplate(t, pages[i], { date, pageNo: i + 1, pageCount: pages.length }));
+  }
+
+  const workbook = await JSZip.loadAsync(rendered[0]);
+  let workbookXml = await workbook.file("xl/workbook.xml")!.async("string");
+  let relationships = await workbook.file("xl/_rels/workbook.xml.rels")!.async("string");
+  let contentTypes = await workbook.file("[Content_Types].xml")!.async("string");
+  workbookXml = workbookXml.replace(/(<(?:x:)?sheet\b[^>]*\bname=")[^"]*(")/, "$1Sheet 1$2");
+
+  for (let i = 1; i < rendered.length; i++) {
+    const sheetNo = i + 1;
+    const sheetPath = `xl/worksheets/sheet${sheetNo}.xml`;
+    const pageZip = await JSZip.loadAsync(rendered[i]);
+    const sheetXml = await pageZip.file("xl/worksheets/sheet1.xml")!.async("string");
+    const relationshipId = `GreenfishSheet${sheetNo}`;
+    workbook.file(sheetPath, sheetXml);
+    workbookXml = workbookXml.replace(/<\/x:sheets>/, `<x:sheet name="Sheet ${sheetNo}" sheetId="${sheetNo}" r:id="${relationshipId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" /></x:sheets>`);
+    relationships = relationships.replace(/<\/Relationships>/, `<Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet${sheetNo}.xml" Id="${relationshipId}" /></Relationships>`);
+    contentTypes = contentTypes.replace(/<\/Types>/, `<Override PartName="/${sheetPath}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" /></Types>`);
+  }
+
+  workbook.file("xl/workbook.xml", workbookXml);
+  workbook.file("xl/_rels/workbook.xml.rels", relationships);
+  workbook.file("[Content_Types].xml", contentTypes);
+  return workbook.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+}
 const colNum = (l: string) => l.split("").reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
 
 /** A compact view of one sheet: only the products that were actually ordered become columns. */
