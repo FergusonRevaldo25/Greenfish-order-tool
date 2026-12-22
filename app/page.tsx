@@ -1,5 +1,5 @@
 ﻿"use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Template, Batch, AreaMode, readExport, groupOrders, readTemplate, place, paginate, fillWorkbook, assignSpare, compactTable, norm } from "@/lib/greenfish";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -21,12 +21,14 @@ export default function Home() {
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
   const [view, setView] = useState<"table" | "cards" | "unmapped">("table");
+  const [previewPage, setPreviewPage] = useState(0);
   const [onlyPopulated, setOnlyPopulated] = useState(false);
   const [unmappedSearch, setUnmappedSearch] = useState("");
   const [dismissStale, setDismissStale] = useState(false);
   const [copied, setCopied] = useState("");
   const [removingBatchId, setRemovingBatchId] = useState("");
   const [deletingBatchId, setDeletingBatchId] = useState("");
+  const previousPageCount = useRef(1);
 
   async function connectAdmin(token: string, remember = true) {
     const cleaned = token.trim();
@@ -131,6 +133,11 @@ export default function Home() {
   const batchOf = useMemo(() => { const m = new Map<string, Batch>(); batches.forEach(b => b.orders.forEach(o => m.set(o.order, b))); return m; }, [batches]);
   const placed = useMemo(() => (tpl ? place(orders, tpl, saved, areaMode, identifierRules) : []), [orders, tpl, saved, areaMode, identifierRules]);
   const pages = useMemo(() => paginate(placed), [placed]);
+  useEffect(() => {
+    setPreviewPage(current => pages.length > previousPageCount.current ? pages.length - 1 : Math.min(current, pages.length - 1));
+    previousPageCount.current = pages.length;
+  }, [pages.length]);
+  useEffect(() => { setPreviewPage(0); previousPageCount.current = 1; }, [date]);
   const tables = useMemo(() => (tpl ? pages.map(pg => compactTable(tpl, pg)) : []), [tpl, pages]);
   const spares = useMemo(() => pages.map(assignSpare), [pages]);
   const unlisted = useMemo(() => [...new Set(placed.flatMap(p => p.unlisted.map(l => l.title)))], [placed]);
@@ -318,9 +325,10 @@ export default function Home() {
 
           {view === "table" && <section className="sheet-view">
             <div className="sheet-tools"><div className="uploads" aria-label="Upload history">{batches.length ? batches.map(b => <span className="upload-pill" key={b.id}><i />{hhmm(b.at)} <b>{b.orders.length}</b> order{b.orders.length === 1 ? "" : "s"}<span className="upload-name" title={b.fileName}>· {b.fileName}</span>{b.importId && (removingBatchId === b.id ? <span className="remove-confirm"><span>Remove {b.orders.length} order{b.orders.length === 1 ? "" : "s"}?</span><button type="button" disabled={deletingBatchId === b.id} onClick={() => void removeBatch(b)}>{deletingBatchId === b.id ? "Removing…" : "Remove"}</button><button type="button" className="keep-upload" onClick={() => setRemovingBatchId("")}>Keep</button></span> : <button type="button" className="remove-upload" title={`Remove ${b.fileName} from this sheet`} aria-label={`Remove ${b.fileName} from this sheet`} onClick={() => setRemovingBatchId(b.id)}>×</button>)}</span>) : <span className="muted">Upload history will appear here</span>}</div><label className="toggle"><input type="checkbox" checked={onlyPopulated} onChange={e => setOnlyPopulated(e.target.checked)} /><span className="toggle-ui" />Only show populated columns</label></div>
+            {pages.length > 1 && <nav className="preview-tabs" aria-label="Delivery sheet previews">{pages.map((page, i) => <button type="button" key={i} className={previewPage === i ? "active" : ""} aria-pressed={previewPage === i} onClick={() => setPreviewPage(i)}><b>Sheet {i + 1}</b><span>{page.length} order{page.length === 1 ? "" : "s"}</span></button>)}</nav>}
             {spares.some(x => Object.keys(x.map).length > 0) && <section className="spare"><h3>Products in ADD columns</h3>{spares.map((x, i) => Object.keys(x.map).length > 0 && <p key={i}>{pages.length > 1 && <b>Sheet {i + 1}: </b>}{Object.entries(x.map).map(([label, col]) => <span className="chip" key={label}>{col} · {label}</span>)}{x.overflow.length > 0 && <span className="chip other">{x.overflow.length} more in column BI</span>}</p>)}</section>}
             {unlisted.length > 0 && <div className="inline-alert"><b>{unlisted.length} unlisted order products</b><span>These lines are preserved in ADD. Use Unmapped review to set a route for future orders.</span></div>}
-            {tables.map((tb, i) => { const letters = tb.letters.filter(l => !onlyPopulated || tb.rows.some(r => r.values[l] !== undefined && r.values[l] !== "")); return <section key={i} className="tablewrap">{pages.length > 1 && <h3>Sheet {i + 1}</h3>}<div className="scroll"><table className="sheet"><thead><tr><th title="Order number">Order</th><th title="Delivery area">Area</th>{letters.map(l => <th key={l} title={tb.names.get(l)}><span>{tb.names.get(l)}</span></th>)}{tb.hasOver && <th title="Other products">Other</th>}<th>Map</th></tr></thead><tbody>{tb.rows.map(r => <tr key={r.placed.order.order} className={r.placed.order.collection ? "collect" : ""}><td><b>{r.placed.order.order}</b></td><td>{r.placed.order.area}</td>{letters.map(l => <td key={l} className="q">{r.values[l] ?? ""}</td>)}{tb.hasOver && <td>{r.over.join("; ")}</td>}<td>{r.placed.order.mapsUrl && <a href={r.placed.order.mapsUrl} target="_blank" rel="noreferrer">Open</a>}</td></tr>)}</tbody><tfoot><tr><td><b>{tb.rows.length} orders</b></td><td>Total</td>{letters.map(l => <td key={l} className="q">{tb.rows.reduce((sum, r) => { const value = r.values[l]; if (typeof value === "number") return sum + value; return sum + (String(value ?? "").match(/\d+(?:\.\d+)?/g) || []).reduce((n, x) => n + Number(x), 0); }, 0) || ""}</td>)}{tb.hasOver && <td /> }<td /></tr></tfoot></table></div></section>; })}
+            {tables.map((tb, i) => { if (i !== previewPage) return null; const letters = tb.letters.filter(l => !onlyPopulated || tb.rows.some(r => r.values[l] !== undefined && r.values[l] !== "")); return <section key={i} className="tablewrap">{pages.length > 1 && <h3>Sheet {i + 1} preview · {tb.rows.length} orders</h3>}<div className="scroll"><table className="sheet"><thead><tr><th title="Order number">Order</th><th title="Delivery area">Area</th>{letters.map(l => <th key={l} title={tb.names.get(l)}><span>{tb.names.get(l)}</span></th>)}{tb.hasOver && <th title="Other products">Other</th>}<th>Map</th></tr></thead><tbody>{tb.rows.map(r => <tr key={r.placed.order.order} className={r.placed.order.collection ? "collect" : ""}><td><b>{r.placed.order.order}</b></td><td>{r.placed.order.area}</td>{letters.map(l => <td key={l} className="q">{r.values[l] ?? ""}</td>)}{tb.hasOver && <td>{r.over.join("; ")}</td>}<td>{r.placed.order.mapsUrl && <a href={r.placed.order.mapsUrl} target="_blank" rel="noreferrer">Open</a>}</td></tr>)}</tbody><tfoot><tr><td><b>{tb.rows.length} orders</b></td><td>Total</td>{letters.map(l => <td key={l} className="q">{tb.rows.reduce((sum, r) => { const value = r.values[l]; if (typeof value === "number") return sum + value; return sum + (String(value ?? "").match(/\d+(?:\.\d+)?/g) || []).reduce((n, x) => n + Number(x), 0); }, 0) || ""}</td>)}{tb.hasOver && <td /> }<td /></tr></tfoot></table></div></section>; })}
           </section>}
 
           {view === "cards" && <section className="cards-view">{placed.length ? <div className="orders">{placed.map(({ order: o, lines }) => <article key={o.order} className={`card${o.collection ? " collect" : ""}`}><div className="card-top"><h3>{o.order}</h3>{o.customer && <span className="who">{o.customer}</span>}<span className="who">{hhmm(batchOf.get(o.order)!.at)} upload</span><span className={`badge${o.collection ? " collect" : ""}`}>{o.collection ? "Collection" : "Delivery"}</span></div><div className="where">{o.collection ? <b>Collection<small>{o.collectionReason === "no-address" ? "No street address in the export" : o.method}</small></b> : <><b>{o.area}</b><a className="btn" href={o.mapsUrl} target="_blank" rel="noreferrer">Open in Maps</a><button className="btn" onClick={() => copy(o.mapsUrl, o.order)}>{copied === o.order ? "Copied" : "Copy link"}</button></>}</div><div className="chips">{lines.map((l, i) => l.ignored ? <span className="chip skip" key={i}>{l.title.split(" | ")[0]} <b>× {l.qty}</b> not on sheet</span> : l.how === "automatic" ? <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span> : l.spare ? <span className="chip other" key={i}>{l.spare} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b> in ADD</span> : <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span>)}</div></article>)}</div> : <div className="empty-state">No orders for this sheet date yet.</div>}</section>}

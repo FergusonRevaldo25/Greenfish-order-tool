@@ -102,6 +102,12 @@ button { cursor: pointer; }
 .remove-confirm button.keep-upload { border-color: var(--line); background: #fff; color: var(--muted); }
 .remove-confirm button:disabled { cursor: wait; opacity: .65; }
 .upload-name { overflow: hidden; max-width: 190px; color: #859087; text-overflow: ellipsis; }
+.preview-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 2px 0 12px; }
+.preview-tabs button { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #536359; font-size: 12px; }
+.preview-tabs button:hover { border-color: #a9c8b4; background: #f7faf8; }
+.preview-tabs button.active { border-color: #98bea5; background: #eaf4ed; color: var(--deep); }
+.preview-tabs button span { color: var(--muted); font-size: 10px; }
+.preview-tabs button.active span { color: #4c7559; }
 .muted { color: var(--muted); font-size: 12px; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; color: var(--muted); font-size: 12px; cursor: pointer; }
 .toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
