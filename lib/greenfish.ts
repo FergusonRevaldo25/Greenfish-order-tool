@@ -35,7 +35,7 @@ export type Line = { title: string; variant?: string; qty: number; entree: boole
 /** `spare` lines go in the ADD section; `unlisted` is products found on no list at all. */
 export type Placed = { order: Order; cells: Record<string, number | string>; lines: Line[]; spare: Line[]; unlisted: Line[] };
 /** One upload. Once added, a batch is never changed by later uploads. */
-export type Batch = { id: string; at: string; fileName: string; orders: Order[]; skipped: number };
+export type Batch = { id: string; importId?: string; at: string; fileName: string; orders: Order[]; skipped: number };
 
 export const FIRST_ROW = 4;
 export const LAST_ROW = 32; // 29 order rows per page

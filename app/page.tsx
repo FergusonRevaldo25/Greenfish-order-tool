@@ -26,6 +26,8 @@ export default function Home() {
   const [unmappedSearch, setUnmappedSearch] = useState("");
   const [dismissStale, setDismissStale] = useState(false);
   const [copied, setCopied] = useState("");
+  const [removingBatchId, setRemovingBatchId] = useState("");
+  const [deletingBatchId, setDeletingBatchId] = useState("");
 
   async function connectAdmin(token: string, remember = true) {
     const cleaned = token.trim();
@@ -70,7 +72,7 @@ export default function Home() {
       const imp = raw.imports || {};
       const key = raw.import_id || raw.id;
       let batch = grouped.get(key);
-      if (!batch) { batch = { id: key, at: imp.imported_at || raw.created_at, fileName: imp.file_name || "Database orders", orders: [], skipped: 0 }; grouped.set(key, batch); }
+      if (!batch) { batch = { id: key, importId: raw.import_id || undefined, at: imp.imported_at || raw.created_at, fileName: imp.file_name || "Database orders", orders: [], skipped: 0 }; grouped.set(key, batch); }
       const ship = raw.shipping || {};
       batch.orders.push({ order: raw.order_number, area: ship.area || "", items: (raw.order_lines || []).map((line: any) => ({ title: line.original_title, qty: Number(line.quantity), variant: line.variant_label || undefined, productId: line.products?.shopify_product_id || line.product_id, variantId: line.product_variants?.shopify_variant_id || line.variant_id, sku: line.product_variants?.sku })), collection: raw.collection, collectionReason: raw.collection ? "method" : "", method: ship.method || "", street: ship.street || "", suburb: ship.suburb || "", city: ship.city || "", province: ship.province || "", zip: ship.zip || "", customer: ship.customer || "", mapsUrl: ship.mapsUrl || "" });
     }
@@ -155,6 +157,19 @@ export default function Home() {
       await refreshOrders(date); await refreshCatalog();
       setMessage(result.duplicate ? "This exact file was already imported." : `${result.added} new order${result.added === 1 ? "" : "s"} saved${result.skipped ? `; ${result.skipped} already existed` : ""}.`);
     } catch (e) { setError(e instanceof Error ? e.message : "Use a Shopify orders export (CSV or Excel)."); }
+  }
+  async function removeBatch(batch: Batch) {
+    if (!batch.importId || deletingBatchId) return;
+    setDeletingBatchId(batch.id); setError(""); setMessage("");
+    try {
+      const response = await fetch(`/api/orders?date=${encodeURIComponent(date)}&importId=${encodeURIComponent(batch.importId)}`, { method: "DELETE", headers: authHeaders });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "This upload could not be removed.");
+      setRemovingBatchId("");
+      setMessage(`${result.removed} order${result.removed === 1 ? "" : "s"} from ${batch.fileName} removed from this sheet.`);
+      await refreshOrders(date);
+    } catch (e) { setError(e instanceof Error ? e.message : "This upload could not be removed."); }
+    finally { setDeletingBatchId(""); }
   }
   function newDay() {
     setDate(today()); setMessage("");
@@ -312,7 +327,7 @@ export default function Home() {
           </section>}
 
           {view === "table" && <section className="sheet-view">
-            <div className="sheet-tools"><div className="uploads" aria-label="Upload history">{batches.length ? batches.map(b => <span className="upload-pill" key={b.id}><i />{hhmm(b.at)} <b>{b.orders.length}</b> order{b.orders.length === 1 ? "" : "s"}<span className="upload-name">· {b.fileName}</span></span>) : <span className="muted">Upload history will appear here</span>}</div><label className="toggle"><input type="checkbox" checked={onlyPopulated} onChange={e => setOnlyPopulated(e.target.checked)} /><span className="toggle-ui" />Only show populated columns</label></div>
+            <div className="sheet-tools"><div className="uploads" aria-label="Upload history">{batches.length ? batches.map(b => <span className="upload-pill" key={b.id}><i />{hhmm(b.at)} <b>{b.orders.length}</b> order{b.orders.length === 1 ? "" : "s"}<span className="upload-name" title={b.fileName}>· {b.fileName}</span>{b.importId && (removingBatchId === b.id ? <span className="remove-confirm"><span>Remove {b.orders.length} order{b.orders.length === 1 ? "" : "s"}?</span><button type="button" disabled={deletingBatchId === b.id} onClick={() => void removeBatch(b)}>{deletingBatchId === b.id ? "Removing…" : "Remove"}</button><button type="button" className="keep-upload" onClick={() => setRemovingBatchId("")}>Keep</button></span> : <button type="button" className="remove-upload" title={`Remove ${b.fileName} from this sheet`} aria-label={`Remove ${b.fileName} from this sheet`} onClick={() => setRemovingBatchId(b.id)}>×</button>)}</span>) : <span className="muted">Upload history will appear here</span>}</div><label className="toggle"><input type="checkbox" checked={onlyPopulated} onChange={e => setOnlyPopulated(e.target.checked)} /><span className="toggle-ui" />Only show populated columns</label></div>
             {spares.some(x => Object.keys(x.map).length > 0) && <section className="spare"><h3>Products in ADD columns</h3>{spares.map((x, i) => Object.keys(x.map).length > 0 && <p key={i}>{pages.length > 1 && <b>Sheet {i + 1}: </b>}{Object.entries(x.map).map(([label, col]) => <span className="chip" key={label}>{col} · {label}</span>)}{x.overflow.length > 0 && <span className="chip other">{x.overflow.length} more in column BI</span>}</p>)}</section>}
             {unlisted.length > 0 && <div className="inline-alert"><b>{unlisted.length} unlisted order products</b><span>These lines are preserved in ADD. Use Unmapped review to set a route for future orders.</span></div>}
             {tables.map((tb, i) => { const letters = tb.letters.filter(l => !onlyPopulated || tb.rows.some(r => r.values[l] !== undefined && r.values[l] !== "")); return <section key={i} className="tablewrap">{pages.length > 1 && <h3>Sheet {i + 1}</h3>}<div className="scroll"><table className="sheet"><thead><tr><th title="Order number">Order</th><th title="Delivery area">Area</th>{letters.map(l => <th key={l} title={tb.names.get(l)}><span>{tb.names.get(l)}</span></th>)}{tb.hasOver && <th title="Other products">Other</th>}<th>Map</th></tr></thead><tbody>{tb.rows.map(r => <tr key={r.placed.order.order} className={r.placed.order.collection ? "collect" : ""}><td><b>{r.placed.order.order}</b></td><td>{r.placed.order.area}</td>{letters.map(l => <td key={l} className="q">{r.values[l] ?? ""}</td>)}{tb.hasOver && <td>{r.over.join("; ")}</td>}<td>{r.placed.order.mapsUrl && <a href={r.placed.order.mapsUrl} target="_blank" rel="noreferrer">Open</a>}</td></tr>)}</tbody><tfoot><tr><td><b>{tb.rows.length} orders</b></td><td>Total</td>{letters.map(l => <td key={l} className="q">{tb.rows.reduce((sum, r) => { const value = r.values[l]; if (typeof value === "number") return sum + value; return sum + (String(value ?? "").match(/\d+(?:\.\d+)?/g) || []).reduce((n, x) => n + Number(x), 0); }, 0) || ""}</td>)}{tb.hasOver && <td /> }<td /></tr></tfoot></table></div></section>; })}

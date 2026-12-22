@@ -94,6 +94,13 @@ button { cursor: pointer; }
 .upload-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; background: #fbfcfb; color: #4f6055; font-size: 11px; white-space: nowrap; }
 .upload-pill i { width: 6px; height: 6px; background: #48a779; }
 .upload-pill b { color: var(--deep); }
+.remove-upload { width: 19px; height: 19px; flex: 0 0 19px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #edf1ee; color: #526158; font-size: 15px; line-height: 1; }
+.remove-upload:hover { background: #fde8e5; color: #a43529; }
+.remove-confirm { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-left: 3px; padding-left: 9px; border-left: 1px solid var(--line); color: #67483b; font-size: 11px; }
+.remove-confirm button { min-height: 24px; padding: 3px 8px; border: 1px solid #e5c3bd; border-radius: 6px; background: #fff7f5; color: #963a2e; font-size: 11px; font-weight: 650; }
+.remove-confirm button:hover:not(:disabled) { background: #fde8e5; }
+.remove-confirm button.keep-upload { border-color: var(--line); background: #fff; color: var(--muted); }
+.remove-confirm button:disabled { cursor: wait; opacity: .65; }
 .upload-name { overflow: hidden; max-width: 190px; color: #859087; text-overflow: ellipsis; }
 .muted { color: var(--muted); font-size: 12px; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; color: var(--muted); font-size: 12px; cursor: pointer; }

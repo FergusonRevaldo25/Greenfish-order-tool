@@ -16,6 +16,27 @@ export async function GET(req: Request) {
   } catch (e) { const message = String(e); return Response.json({ error: message }, { status: message.includes("Unauthorized") ? 401 : 503 }); }
 }
 
+export async function DELETE(req: Request) {
+  try {
+    requireAdmin(req);
+    const params = new URL(req.url).searchParams;
+    const date = params.get("date") || "";
+    const importId = params.get("importId") || "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(importId)) {
+      return Response.json({ error: "A valid sheet date and upload are required." }, { status: 400 });
+    }
+    const imports = await db<{ id: string; status: string }[]>(`imports?select=id,status&sheet_date=eq.${date}&id=eq.${encodeURIComponent(importId)}`);
+    if (!imports.length) return Response.json({ error: "This upload was not found on the selected sheet." }, { status: 404 });
+    if (imports[0].status !== "complete") return Response.json({ error: "This upload is still being processed. Try again shortly." }, { status: 409 });
+
+    const removed = await db<{ id: string }[]>(`orders?select=id&import_id=eq.${encodeURIComponent(importId)}`, {
+      method: "DELETE", headers: { Prefer: "return=representation" },
+    });
+    await db(`imports?id=eq.${encodeURIComponent(importId)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    return Response.json({ removed: removed.length });
+  } catch (e) { const message = String(e); return Response.json({ error: message }, { status: message.includes("Unauthorized") ? 401 : 503 }); }
+}
+
 export async function POST(req: Request) {
   try {
     requireAdmin(req);
