@@ -15,12 +15,30 @@ export default function Home() {
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [counts, setCounts] = useState({ total: 0, mapped: 0, unmapped: 0, excluded: 0 });
   const [adminToken, setAdminToken] = useState("");
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [connecting, setConnecting] = useState(false);
   const [areaMode, setAreaMode] = useState<AreaMode>("zip");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
   const [view, setView] = useState<"table" | "cards">("table");
   const [copied, setCopied] = useState("");
+
+  async function connectAdmin(token: string, remember = true) {
+    const cleaned = token.trim();
+    if (!cleaned) return;
+    setConnecting(true); setError("");
+    try {
+      const response = await fetch(`/api/orders?date=${date}`, { headers: { "x-greenfish-admin": cleaned }, cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not connect. Check the access token and database setup.");
+      if (remember) sessionStorage.setItem("greenfish-admin-token", cleaned);
+      setAdminToken(cleaned); setTokenDraft(""); setMessage("");
+    } catch (e) {
+      sessionStorage.removeItem("greenfish-admin-token");
+      setAdminToken(""); setError(e instanceof Error ? e.message : "Could not connect");
+    } finally { setConnecting(false); }
+  }
 
   useEffect(() => {
     fetch("/template.xlsx").then(r => r.arrayBuffer()).then(b => setTpl(readTemplate(b)))
@@ -29,8 +47,7 @@ export default function Home() {
 
   useEffect(() => {
     const stored = sessionStorage.getItem("greenfish-admin-token");
-    const entered = stored || window.prompt("Enter the Greenfish admin token configured in Vercel:") || "";
-    if (entered) { sessionStorage.setItem("greenfish-admin-token", entered); setAdminToken(entered); }
+    if (stored) void connectAdmin(stored, false);
   }, []);
 
   const authHeaders: Record<string, string> = adminToken ? { "x-greenfish-admin": adminToken } : {};
@@ -188,33 +205,35 @@ export default function Home() {
     <>
       <header className="hero">
         <div className="hero-inner">
-          <div className="brand">Greenfish Home</div>
+          <div className="hero-top">
+            <div className="brand">Greenfish Home</div>
+            {adminToken && <button className="hero-signout" onClick={() => { sessionStorage.removeItem("greenfish-admin-token"); setAdminToken(""); setBatches([]); }}>Sign out</button>}
+          </div>
           <h1>Daily delivery sheet</h1>
           <p>Upload each hourly Shopify export. New orders join the sheet, earlier ones stay exactly as they are.</p>
         </div>
       </header>
 
       <main className="wrap">
-        <section className="stats" aria-label="Product catalog">
-          <div className="stat"><b>{counts.total}</b><span>catalog products</span></div>
-          <div className="stat"><b>{counts.mapped}</b><span>mapped</span></div>
-          <div className="stat"><b>{counts.unmapped}</b><span>unmapped</span></div>
-          <div className="stat"><b>{counts.excluded}</b><span>excluded</span></div>
-        </section>
-
-        {catalog.some(p => p.status === "unmapped" && p.active) && (
-          <details className="saved">
-            <summary>Review unmapped catalog products ({counts.unmapped})</summary>
-            {catalog.filter(p => p.status === "unmapped" && p.active).map(p => (
-              <div className="row" key={p.id}><span>{p.canonical_name}</span>
-                <select value="ADD" aria-label={`Column for ${p.canonical_name}`} onChange={e => assign(p.canonical_name, e.target.value)}>
-                  <option value="ADD">ADD (leave unmapped)</option><option value="IGNORE">Exclude</option>
-                  {options.filter(x => x !== "IGNORE").map(x => <option key={x}>{x}</option>)}
-                </select>
-              </div>
-            ))}
-          </details>
-        )}
+        {!adminToken ? (
+          <section className="auth-card">
+            <div className="auth-mark">G</div>
+            <div className="auth-content">
+              <span className="eyebrow">PRIVATE TEAM ACCESS</span>
+              <h2>Sign in to the delivery sheet</h2>
+              <p>Enter the team access token supplied by your Greenfish admin.</p>
+              <form className="auth-form" onSubmit={e => { e.preventDefault(); void connectAdmin(tokenDraft); }}>
+                <label className="field" htmlFor="admin-token">Team access token
+                  <input id="admin-token" type="password" autoComplete="current-password" value={tokenDraft} onChange={e => setTokenDraft(e.target.value)} placeholder="Enter access token" />
+                </label>
+                <button className="btn primary" type="submit" disabled={connecting || !tokenDraft.trim()}>{connecting ? "Connecting…" : "Continue"}</button>
+              </form>
+              {error && <div className="error" role="alert">{error}</div>}
+              <span className="auth-note">Your token stays in this browser tab.</span>
+            </div>
+          </section>
+        ) : (
+        <>
         <section className="panel">
           <label className={`drop${over ? " over" : ""}`}
             onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
@@ -240,6 +259,26 @@ export default function Home() {
           </div>
         </section>
 
+        {catalogLoaded ? <section className="stats catalog-stats" aria-label="Product catalog">
+          <div className="stat"><b>{counts.total}</b><span>catalog products</span></div>
+          <div className="stat"><b>{counts.mapped}</b><span>mapped</span></div>
+          <div className="stat"><b>{counts.unmapped}</b><span>unmapped</span></div>
+          <div className="stat"><b>{counts.excluded}</b><span>excluded</span></div>
+        </section> : <div className="catalog-loading">Connecting to the product catalog…</div>}
+
+        {catalog.some(p => p.status === "unmapped" && p.active) && (
+          <details className="saved">
+            <summary>Review unmapped catalog products ({counts.unmapped})</summary>
+            {catalog.filter(p => p.status === "unmapped" && p.active).map(p => (
+              <div className="row" key={p.id}><span>{p.canonical_name}</span>
+                <select value="ADD" aria-label={`Column for ${p.canonical_name}`} onChange={e => assign(p.canonical_name, e.target.value)}>
+                  <option value="ADD">ADD (leave unmapped)</option><option value="IGNORE">Exclude</option>
+                  {options.filter(x => x !== "IGNORE").map(x => <option key={x}>{x}</option>)}
+                </select>
+              </div>
+            ))}
+          </details>
+        )}
         {staleDay && (
           <div className="notice">
             <h3>This sheet is from {date.split("-").reverse().join("/")}</h3>
@@ -365,6 +404,8 @@ export default function Home() {
               <li key={k}>{k} → <b>{v}</b> <button className="btn link" onClick={() => unassign(k)}>Remove</button></li>
             ))}</ul>
           </details>
+        )}
+        </>
         )}
       </main>
 
