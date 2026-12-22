@@ -21,7 +21,10 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
-  const [view, setView] = useState<"table" | "cards">("table");
+  const [view, setView] = useState<"table" | "cards" | "unmapped">("table");
+  const [onlyPopulated, setOnlyPopulated] = useState(false);
+  const [unmappedSearch, setUnmappedSearch] = useState("");
+  const [dismissStale, setDismissStale] = useState(false);
   const [copied, setCopied] = useState("");
 
   async function connectAdmin(token: string, remember = true) {
@@ -133,6 +136,11 @@ export default function Home() {
   const options = useMemo(() => tpl ? ["IGNORE", ...Array.from(new Set(Object.values(tpl.headers))).filter(h => !["DELIVERED", "ORDER#", "AREA"].includes(h.toUpperCase()))] : [], [tpl]);
   const collections = placed.filter(p => p.order.collection).length;
   const staleDay = batches.length > 0 && date < today();
+  const unmappedProducts = useMemo(() => catalog.filter(p => p.status === "unmapped" && p.active), [catalog]);
+  const filteredUnmapped = useMemo(() => {
+    const q = norm(unmappedSearch);
+    return q ? unmappedProducts.filter(p => norm(p.canonical_name).includes(q)) : unmappedProducts;
+  }, [unmappedProducts, unmappedSearch]);
 
   async function load(f?: File) {
     if (!f) return;
@@ -198,19 +206,23 @@ export default function Home() {
       }
     } catch (err) {
       console.error("Greenfish sheet download failed:", err);
-      setError(`The sheet could not be prepared: ${err instanceof Error ? err.message : String(err)}`);
+      setError("Your orders are saved, but the Excel sheet could not be created. Refresh the page and try Download again. If it still fails, contact your Greenfish admin.");
     }
   }
   return (
     <>
-      <header className="hero">
-        <div className="hero-inner">
-          <div className="hero-top">
-            <div className="brand">Greenfish Home</div>
-            {adminToken && <button className="hero-signout" onClick={() => { sessionStorage.removeItem("greenfish-admin-token"); setAdminToken(""); setBatches([]); }}>Sign out</button>}
-          </div>
-          <h1>Daily delivery sheet</h1>
-          <p>Upload each hourly Shopify export. New orders join the sheet, earlier ones stay exactly as they are.</p>
+      <header className="appbar">
+        <div className="appbar-inner">
+          <a className="brand" href="/" aria-label="Greenfish Home">Greenfish Home</a>
+          {adminToken && <>
+            <label className="top-date">Sheet date<input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
+            <span className={`connection-pill${catalogLoaded ? " connected" : ""}`}><i />{catalogLoaded ? "Catalog connected" : "Connecting"}</span>
+            <div className="top-actions">
+              <button className="btn" onClick={newDay}>Start a new day</button>
+              <button className="btn primary" onClick={download} disabled={!placed.length}>Download filled sheet</button>
+              <button className="signout" onClick={() => { sessionStorage.removeItem("greenfish-admin-token"); setAdminToken(""); setBatches([]); }}>Sign out</button>
+            </div>
+          </>}
         </div>
       </header>
 
@@ -233,193 +245,84 @@ export default function Home() {
             </div>
           </section>
         ) : (
-        <>
-        <section className="panel">
+        <div className="workspace">
+        <section className="toolbar-card">
           <label className={`drop${over ? " over" : ""}`}
             onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
             onDrop={e => { e.preventDefault(); setOver(false); load(e.dataTransfer.files[0]); }}>
             <input type="file" accept=".csv,.xlsx,.xls" onChange={e => { load(e.target.files?.[0]); e.target.value = ""; }} />
-            <strong>{batches.length ? "Add the next export" : "Drop the Shopify orders export here"}</strong>
-            <span>or click to choose a CSV or Excel file</span>
+            <span className="drop-icon" aria-hidden>↑</span>
+            <span className="drop-copy"><strong>{batches.length ? "Add the next export" : "Upload Shopify export"}</strong><small>CSV or Excel · click or drop file</small></span>
           </label>
-          {message && <div className="ok" role="status">{message}</div>}
-          {error && <div className="error" role="alert">{error}</div>}
-          <div className="controls">
-            <label className="field">Sheet date
-              <input type="date" value={date} onChange={e => setDate(e.target.value)} />
-            </label>
-            <label className="field">Area column shows
+          <label className="field area-field">Area column shows
               <select value={areaMode} onChange={e => setAreaMode(e.target.value as AreaMode)}>
                 <option value="zip">Postal code</option>
                 <option value="suburb">Suburb (address line 2)</option>
                 <option value="city">City</option>
                 <option value="street">Street address</option>
               </select>
-            </label>
+          </label>
+        </section>
+        <section className="guide" aria-label="How to use the daily sheet">
+          <span className="guide-title">Daily steps</span>
+          <span><b>1</b> Upload each Shopify export</span>
+          <span><b>2</b> Check Unmapped review if products need a column</span>
+          <span><b>3</b> Download the filled sheet when ready</span>
+        </section>
+        {message && <div className="ok" role="status">{message}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
+
+        <section className="kpi-strip" aria-label="Daily and catalog summary">
+          <div className="kpi-group"><span className="kpi-label">TODAY&apos;S SHEET</span>
+            <div className="kpi-values">
+              <div className="kpi"><b>{placed.length}</b><span>orders</span></div>
+              <div className="kpi"><b>{placed.length - collections}</b><span>deliveries</span></div>
+              <div className="kpi"><b>{collections}</b><span>collections</span></div>
+              <div className="kpi"><b>{placed.length ? pages.length : 0}</b><span>sheet{pages.length === 1 ? "" : "s"} · 29 each</span></div>
+            </div>
+          </div>
+          <div className="kpi-group catalog-group"><span className="kpi-label">PRODUCT CATALOG</span>
+            <div className="kpi-values">
+              <div className="kpi"><b>{catalogLoaded ? counts.total : "—"}</b><span>products</span></div>
+              <div className="kpi"><b>{catalogLoaded ? counts.mapped : "—"}</b><span>mapped</span></div>
+              <div className={`kpi${counts.unmapped > 0 ? " needs-review" : ""}`}><b>{catalogLoaded ? counts.unmapped : "—"}</b><span>unmapped</span></div>
+              <div className="kpi"><b>{catalogLoaded ? counts.excluded : "—"}</b><span>excluded</span></div>
+            </div>
           </div>
         </section>
 
-        {catalogLoaded ? <section className="stats catalog-stats" aria-label="Product catalog">
-          <div className="stat"><b>{counts.total}</b><span>catalog products</span></div>
-          <div className="stat"><b>{counts.mapped}</b><span>mapped</span></div>
-          <div className="stat"><b>{counts.unmapped}</b><span>unmapped</span></div>
-          <div className="stat"><b>{counts.excluded}</b><span>excluded</span></div>
-        </section> : <div className="catalog-loading">Connecting to the product catalog…</div>}
+        {staleDay && !dismissStale && <div className="stale-banner"><span><b>Previous sheet:</b> {date.split("-").reverse().join("/")}</span><button className="btn" onClick={newDay}>Start today</button><button className="icon-btn" aria-label="Dismiss previous sheet notice" onClick={() => setDismissStale(true)}>×</button></div>}
 
-        {catalog.some(p => p.status === "unmapped" && p.active) && (
-          <details className="saved">
-            <summary>Review unmapped catalog products ({counts.unmapped})</summary>
-            {catalog.filter(p => p.status === "unmapped" && p.active).map(p => (
-              <div className="row" key={p.id}><span>{p.canonical_name}</span>
-                <select value="ADD" aria-label={`Column for ${p.canonical_name}`} onChange={e => assign(p.canonical_name, e.target.value)}>
-                  <option value="ADD">ADD (leave unmapped)</option><option value="IGNORE">Exclude</option>
-                  {options.filter(x => x !== "IGNORE").map(x => <option key={x}>{x}</option>)}
-                </select>
-              </div>
-            ))}
-          </details>
-        )}
-        {staleDay && (
-          <div className="notice">
-            <h3>This sheet is from {date.split("-").reverse().join("/")}</h3>
-            <div className="row"><span>Download it if you still need it, then start today&apos;s sheet.</span>
-              <button className="btn" onClick={newDay}>Start a new day</button></div>
+        <section className="workspace-card">
+          <div className="workspace-head">
+            <nav className="tabs" role="tablist" aria-label="Workspace views">
+              <button role="tab" aria-selected={view === "table"} className={view === "table" ? "active" : ""} onClick={() => setView("table")}>Sheet view</button>
+              <button role="tab" aria-selected={view === "cards"} className={view === "cards" ? "active" : ""} onClick={() => setView("cards")}>Order cards</button>
+              <button role="tab" aria-selected={view === "unmapped"} className={view === "unmapped" ? "active" : ""} onClick={() => setView("unmapped")}>Unmapped review <span className={`tab-count${unmappedProducts.length ? " warning" : ""}`}>{catalogLoaded ? unmappedProducts.length : "—"}</span></button>
+            </nav>
+            {Object.keys(saved).length > 0 && <details className="saved-menu"><summary>Saved column choices <span>{Object.keys(saved).length}</span></summary><div className="saved-list">{Object.entries(saved).map(([k, v]) => <div className="saved-row" key={k}><span title={k}>{k}</span><b>{v}</b><button className="btn link" onClick={() => unassign(k)}>Remove</button></div>)}</div></details>}
           </div>
-        )}
 
-        {batches.length > 0 && (
-          <>
-            <div className="stats">
-              <div className="stat"><b>{placed.length}</b><span>orders</span></div>
-              <div className="stat"><b>{placed.length - collections}</b><span>deliveries</span></div>
-              <div className="stat"><b>{collections}</b><span>collections</span></div>
-              <div className="stat"><b>{pages.length}</b><span>{pages.length === 1 ? "sheet" : "sheets"} (29 orders each)</span></div>
+          {view === "unmapped" && <section className="review-view">
+            <div className="review-heading"><div><h2>Unmapped products</h2><p>Assign a sheet header once and future orders will use it.</p></div><label className="search-field"><span aria-hidden>⌕</span><input type="search" value={unmappedSearch} onChange={e => setUnmappedSearch(e.target.value)} placeholder="Search products" aria-label="Search unmapped products" /></label></div>
+            <div className="review-list"><div className="review-row review-header"><span>PRODUCT</span><span>ROUTE TO</span></div>
+              {filteredUnmapped.map(p => { const parts = p.canonical_name.split("|").map(x => x.trim()).filter(Boolean); return <div className="review-row" key={p.id}><div className="product-cell"><b>{parts[0]}</b><div className="product-tags">{parts.slice(1).map((part, i) => <span key={`${part}-${i}`}>{part}</span>)}</div></div><select className="route-select" value="ADD" aria-label={`Column for ${p.canonical_name}`} onChange={e => assign(p.canonical_name, e.target.value)}><option value="ADD">Leave in ADD</option><option value="IGNORE">Exclude product</option>{options.filter(x => x !== "IGNORE").map(x => <option key={x}>{x}</option>)}</select></div>; })}
+              {catalogLoaded && filteredUnmapped.length === 0 && <div className="empty-state">{unmappedProducts.length ? "No products match that search." : "All active catalog products are mapped or excluded."}</div>}
             </div>
+          </section>}
 
-            <ol className="uploads" aria-label="Uploads today">
-              {batches.map(b => (
-                <li key={b.id}><span aria-hidden>🔒</span> {hhmm(b.at)} upload <span className="muted">{b.orders.length} order{b.orders.length > 1 ? "s" : ""}, {b.fileName}</span></li>
-              ))}
-            </ol>
+          {view === "table" && <section className="sheet-view">
+            <div className="sheet-tools"><div className="uploads" aria-label="Upload history">{batches.length ? batches.map(b => <span className="upload-pill" key={b.id}><i />{hhmm(b.at)} <b>{b.orders.length}</b> order{b.orders.length === 1 ? "" : "s"}<span className="upload-name">· {b.fileName}</span></span>) : <span className="muted">Upload history will appear here</span>}</div><label className="toggle"><input type="checkbox" checked={onlyPopulated} onChange={e => setOnlyPopulated(e.target.checked)} /><span className="toggle-ui" />Only show populated columns</label></div>
+            {spares.some(x => Object.keys(x.map).length > 0) && <section className="spare"><h3>Products in ADD columns</h3>{spares.map((x, i) => Object.keys(x.map).length > 0 && <p key={i}>{pages.length > 1 && <b>Sheet {i + 1}: </b>}{Object.entries(x.map).map(([label, col]) => <span className="chip" key={label}>{col} · {label}</span>)}{x.overflow.length > 0 && <span className="chip other">{x.overflow.length} more in column BI</span>}</p>)}</section>}
+            {unlisted.length > 0 && <div className="inline-alert"><b>{unlisted.length} unlisted order products</b><span>These lines are preserved in ADD. Use Unmapped review to set a route for future orders.</span></div>}
+            {tables.map((tb, i) => { const letters = tb.letters.filter(l => !onlyPopulated || tb.rows.some(r => r.values[l] !== undefined && r.values[l] !== "")); return <section key={i} className="tablewrap">{pages.length > 1 && <h3>Sheet {i + 1}</h3>}<div className="scroll"><table className="sheet"><thead><tr><th title="Order number">Order</th><th title="Delivery area">Area</th>{letters.map(l => <th key={l} title={tb.names.get(l)}><span>{tb.names.get(l)}</span></th>)}{tb.hasOver && <th title="Other products">Other</th>}<th>Map</th></tr></thead><tbody>{tb.rows.map(r => <tr key={r.placed.order.order} className={r.placed.order.collection ? "collect" : ""}><td><b>{r.placed.order.order}</b></td><td>{r.placed.order.area}</td>{letters.map(l => <td key={l} className="q">{r.values[l] ?? ""}</td>)}{tb.hasOver && <td>{r.over.join("; ")}</td>}<td>{r.placed.order.mapsUrl && <a href={r.placed.order.mapsUrl} target="_blank" rel="noreferrer">Open</a>}</td></tr>)}</tbody><tfoot><tr><td><b>{tb.rows.length} orders</b></td><td>Total</td>{letters.map(l => <td key={l} className="q">{tb.rows.reduce((sum, r) => { const value = r.values[l]; if (typeof value === "number") return sum + value; return sum + (String(value ?? "").match(/\d+(?:\.\d+)?/g) || []).reduce((n, x) => n + Number(x), 0); }, 0) || ""}</td>)}{tb.hasOver && <td /> }<td /></tr></tfoot></table></div></section>; })}
+          </section>}
 
-            {spares.some(x => Object.keys(x.map).length > 0) && (
-              <section className="spare">
-                <h3>Added in ADD columns</h3>
-                {spares.map((x, i) => Object.keys(x.map).length > 0 && (
-                  <p key={i}>{pages.length > 1 && <b>Sheet {i + 1}: </b>}
-                    {Object.entries(x.map).map(([label, col]) => <span className="chip" key={label}>{col} · {label}</span>)}
-                    {x.overflow.length > 0 && <span className="chip other">{x.overflow.length} more written as text in column BI</span>}
-                  </p>
-                ))}
-              </section>
-            )}
-
-            {unlisted.length > 0 && (
-              <section className="notice">
-                <h3>{unlisted.length} product{unlisted.length > 1 ? "s are" : " is"} not on your list</h3>
-                <span>Unmatched products go into the ADD section (columns BG and BH). If one belongs in a listed product section instead, choose it here.</span>
-                {unlisted.map(t => (
-                  <div className="row" key={t}>
-                    <span>{t}</span>
-                    <select defaultValue="" aria-label={`Column for ${t}`} onChange={e => e.target.value && assign(t, e.target.value)}>
-                      <option value="">Choose a column…</option>
-                      {options.map(o => <option key={o}>{o}</option>)}
-                    </select>
-                  </div>
-                ))}
-              </section>
-            )}
-
-            <div className="seg" role="tablist" aria-label="View">
-              <button role="tab" aria-selected={view === "table"} className={view === "table" ? "on" : ""} onClick={() => setView("table")}>Sheet view</button>
-              <button role="tab" aria-selected={view === "cards"} className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>Order cards</button>
-            </div>
-
-            {view === "table" && tables.map((tb, i) => (
-              <section key={i} className="tablewrap">
-                {pages.length > 1 && <h3>Sheet {i + 1}</h3>}
-                <div className="scroll">
-                  <table className="sheet">
-                    <thead><tr>
-                      <th>Order</th><th>Area</th>
-                      {tb.letters.map(l => <th key={l}>{tb.names.get(l)}</th>)}
-                      {tb.hasOver && <th>Other</th>}
-                      <th>Map</th>
-                    </tr></thead>
-                    <tbody>
-                      {tb.rows.map(r => (
-                        <tr key={r.placed.order.order} className={r.placed.order.collection ? "collect" : ""}>
-                          <td><b>{r.placed.order.order}</b></td>
-                          <td>{r.placed.order.area}</td>
-                          {tb.letters.map(l => <td key={l} className="q">{r.values[l] ?? ""}</td>)}
-                          {tb.hasOver && <td>{r.over.join("; ")}</td>}
-                          <td>{r.placed.order.mapsUrl && <a href={r.placed.order.mapsUrl} target="_blank" rel="noreferrer">Open</a>}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            ))}
-
-            {view === "cards" && <div className="orders">
-              {placed.map(({ order: o, lines }) => (
-                <article key={o.order} className={`card${o.collection ? " collect" : ""}`}>
-                  <div className="card-top">
-                    <h3>{o.order}</h3>
-                    {o.customer && <span className="who">{o.customer}</span>}
-                    <span className="who">🔒 {hhmm(batchOf.get(o.order)!.at)}</span>
-                    <span className={`badge${o.collection ? " collect" : ""}`}>{o.collection ? "Collection" : "Delivery"}</span>
-                  </div>
-                  <div className="where">
-                    {o.collection ? (
-                      <b>Collection<small>{o.collectionReason === "no-address" ? "No street address in the export" : o.method}</small></b>
-                    ) : (
-                      <>
-                        <b>{o.area}</b>
-                        <a className="btn" href={o.mapsUrl} target="_blank" rel="noreferrer">Open in Maps</a>
-                        <button className="btn" onClick={() => copy(o.mapsUrl, o.order)}>{copied === o.order ? "Copied" : "Copy link"}</button>
-                      </>
-                    )}
-                  </div>
-                  <div className="chips">
-                    {lines.map((l, i) => l.ignored
-                      ? <span className="chip skip" key={i}>{l.title.split(" | ")[0]} <b>× {l.qty}</b> not on sheet</span>
-                    : l.how === "automatic"
-                      ? <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span>
-                    : l.spare
-                        ? <span className="chip other" key={i}>{l.spare} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b> spare column</span>
-                        : <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span>)}
-                  </div>
-                </article>
-              ))}
-            </div>}
-          </>
-        )}
-
-        {Object.keys(saved).length > 0 && (
-          <details className="saved">
-            <summary>Saved column choices ({Object.keys(saved).length})</summary>
-            <ul>{Object.entries(saved).map(([k, v]) => (
-              <li key={k}>{k} → <b>{v}</b> <button className="btn link" onClick={() => unassign(k)}>Remove</button></li>
-            ))}</ul>
-          </details>
-        )}
-        </>
+          {view === "cards" && <section className="cards-view">{placed.length ? <div className="orders">{placed.map(({ order: o, lines }) => <article key={o.order} className={`card${o.collection ? " collect" : ""}`}><div className="card-top"><h3>{o.order}</h3>{o.customer && <span className="who">{o.customer}</span>}<span className="who">{hhmm(batchOf.get(o.order)!.at)} upload</span><span className={`badge${o.collection ? " collect" : ""}`}>{o.collection ? "Collection" : "Delivery"}</span></div><div className="where">{o.collection ? <b>Collection<small>{o.collectionReason === "no-address" ? "No street address in the export" : o.method}</small></b> : <><b>{o.area}</b><a className="btn" href={o.mapsUrl} target="_blank" rel="noreferrer">Open in Maps</a><button className="btn" onClick={() => copy(o.mapsUrl, o.order)}>{copied === o.order ? "Copied" : "Copy link"}</button></>}</div><div className="chips">{lines.map((l, i) => l.ignored ? <span className="chip skip" key={i}>{l.title.split(" | ")[0]} <b>× {l.qty}</b> not on sheet</span> : l.how === "automatic" ? <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span> : l.spare ? <span className="chip other" key={i}>{l.spare} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b> in ADD</span> : <span className="chip" key={i}>{l.header}{l.size ? ` · ${l.size}` : ""} <b>{l.entree ? `${l.qty}e` : `× ${l.qty}`}</b></span>)}</div></article>)}</div> : <div className="empty-state">No orders for this sheet date yet.</div>}</section>}
+        </section>
+        </div>
         )}
       </main>
-
-      {batches.length > 0 && (
-        <div className="bar">
-          <div className="bar-inner">
-            <span className="muted">{placed.length} orders for {date.split("-").reverse().join("/")}</span>
-            <span style={{ display: "flex", gap: 10 }}>
-              <button className="btn" onClick={newDay}>Start a new day</button>
-              <button className="btn primary" onClick={download}>Download filled sheet{pages.length > 1 ? "s" : ""}</button>
-            </span>
-          </div>
-        </div>
-      )}
     </>
   );
 }

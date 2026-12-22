@@ -384,14 +384,35 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export function setCell(xml: string, ref: string, value: string | number): string {
   const re = new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?c) r="${ref}"((?:\\s+[A-Za-z:]+="[^"]*")*)\\s*(?:/>|>[\\s\\S]*?</(?:[A-Za-z_][\\w.-]*:)?c>)`);
   const m = re.exec(xml);
-  if (!m) throw new Error(`Template cell ${ref} not found`);
-  const tag = m[1];
-  const prefix = tag.includes(":") ? `${tag.split(":")[0]}:` : "";
-  const attrs = m[2].replace(/\s+t="[^"]*"/, "");
-  const next = typeof value === "number"
-    ? `<${tag} r="${ref}"${attrs}><${prefix}v>${value}</${prefix}v></${tag}>`
-    : `<${tag} r="${ref}"${attrs} t="inlineStr"><${prefix}is><${prefix}t xml:space="preserve">${esc(value)}</${prefix}t></${prefix}is></${tag}>`;
-  return xml.replace(re, () => next);
+  const makeCell = (tag: string, attrs: string) => {
+    const prefix = tag.includes(":") ? `${tag.split(":")[0]}:` : "";
+    const cleanAttrs = attrs.replace(/\s+t="[^"]*"/, "");
+    return typeof value === "number"
+      ? `<${tag} r="${ref}"${cleanAttrs}><${prefix}v>${value}</${prefix}v></${tag}>`
+      : `<${tag} r="${ref}"${cleanAttrs} t="inlineStr"><${prefix}is><${prefix}t xml:space="preserve">${esc(value)}</${prefix}t></${prefix}is></${tag}>`;
+  };
+  if (m) return xml.replace(re, () => makeCell(m[1], m[2]));
+
+  // Some template cells (including the first order cell B4) are intentionally
+  // blank and omitted from the worksheet XML. Add them in-place so exports work.
+  const cellRef = /^([A-Z]+)(\d+)$/.exec(ref);
+  if (!cellRef) throw new Error(`Invalid template cell reference: ${ref}`);
+  const [, column, rowNumber] = cellRef;
+  const rowRe = new RegExp(`(<row\\b[^>]*\\br="${rowNumber}"[^>]*>)([\\s\\S]*?)(</row>)`);
+  const row = rowRe.exec(xml);
+  if (!row) throw new Error(`Template row ${rowNumber} not found for cell ${ref}`);
+
+  const columnNumber = colNum(column);
+  const existingCells = [...row[2].matchAll(/<((?:[A-Za-z_][\w.-]*:)?c)\b([^>]*\br="([A-Z]+)\d+")[^>]*\/?\s*>/g)];
+  const insertBefore = existingCells.find(cell => colNum(cell[3]) > columnNumber);
+  // Reuse the style of this column's nearest populated data cell when available.
+  const styled = [...xml.matchAll(new RegExp(`<c\\b([^>]*\\br="${column}(\\d+)"[^>]*\\bs="(\\d+)"[^>]*)>`, "g"))]
+    .filter(cell => Number(cell[2]) >= 4)
+    .sort((a, b) => Math.abs(Number(a[2]) - Number(rowNumber)) - Math.abs(Number(b[2]) - Number(rowNumber)))[0];
+  const attrs = styled ? ` s="${styled[3]}"` : "";
+  const newCell = makeCell("c", attrs);
+  const body = insertBefore ? row[2].slice(0, insertBefore.index) + newCell + row[2].slice(insertBefore.index) : row[2] + newCell;
+  return xml.slice(0, row.index) + row[1] + body + row[3] + xml.slice(row.index + row[0].length);
 }
 
 export async function fillTemplate(t: Template, page: Placed[], opts: { date: string; pageNo: number; pageCount: number }): Promise<Uint8Array> {
