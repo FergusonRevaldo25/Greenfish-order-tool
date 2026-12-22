@@ -39,9 +39,12 @@ button { cursor: pointer; }
 .toolbar-card { display: grid; grid-template-columns: minmax(280px, 1fr) 220px; align-items: stretch; gap: 14px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .drop { min-width: 0; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; position: relative; border: 1px dashed #8fbda1; border-radius: 10px; background: #f8fbf9; cursor: pointer; transition: border-color .15s, background .15s; }
 .drop:hover, .drop.over { background: var(--mint); border-color: var(--green); }
+.drop.busy { cursor: progress; border-style: solid; background: #f2faf5; border-color: #9bc6a9; }
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .drop:focus-within { outline: 3px solid #61c694; outline-offset: 2px; }
 .drop-icon { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; border-radius: 9px; background: var(--mint); color: var(--green); font-size: 22px; font-weight: 700; }
+.drop-icon.busy-icon { width: 23px; height: 23px; flex-basis: 23px; margin: 6px; border: 3px solid #d3e8da; border-top-color: var(--green); border-radius: 50%; background: transparent; animation: upload-spin .8s linear infinite; }
+@keyframes upload-spin { to { transform: rotate(360deg); } }
 .drop-copy { min-width: 0; display: grid; gap: 1px; }
 .drop-copy strong { font-size: 14px; }
 .drop-copy small { color: var(--muted); font-size: 12px; }
@@ -234,4 +237,4 @@ table.sheet a:hover { text-decoration: underline; }
   .auth-form .btn { width: 100%; }
   .stale-banner { flex-wrap: wrap; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

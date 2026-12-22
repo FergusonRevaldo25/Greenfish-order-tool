@@ -17,6 +17,8 @@ export default function Home() {
   const [tokenDraft, setTokenDraft] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [areaMode, setAreaMode] = useState<AreaMode>("zip");
+  const [uploading, setUploading] = useState(false);
+  const [uploadStage, setUploadStage] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
@@ -151,18 +153,22 @@ export default function Home() {
   }, [unmappedProducts, unmappedSearch]);
 
   async function load(f?: File) {
-    if (!f) return;
+    if (!f || uploading) return;
+    setUploading(true); setUploadStage("Reading the order file…");
     setError(""); setMessage("");
     try {
       const incoming = groupOrders(await readExport(f));
       if (!incoming.length) throw new Error("empty");
       if (!adminToken) throw new Error("Enter the admin token to save orders.");
+      setUploadStage(`Saving ${incoming.length} orders to the sheet…`);
       const response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders }, body: JSON.stringify({ fileName: f.name, sheetDate: date, orders: incoming }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Upload could not be saved");
+      setUploadStage("Loading the updated sheet…");
       await refreshOrders(date); await refreshCatalog();
       setMessage(result.duplicate ? "This exact file was already imported." : `${result.added} new order${result.added === 1 ? "" : "s"} saved${result.skipped ? `; ${result.skipped} already existed` : ""}.`);
     } catch (e) { setError(e instanceof Error ? e.message : "Use a Shopify orders export (CSV or Excel)."); }
+    finally { setUploading(false); setUploadStage(""); }
   }
   async function removeBatch(batch: Batch) {
     if (!batch.importId || deletingBatchId) return;
@@ -259,12 +265,12 @@ export default function Home() {
         ) : (
         <div className="workspace">
         <section className="toolbar-card">
-          <label className={`drop${over ? " over" : ""}`}
-            onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-            onDrop={e => { e.preventDefault(); setOver(false); load(e.dataTransfer.files[0]); }}>
-            <input type="file" accept=".csv,.xlsx,.xls" onChange={e => { load(e.target.files?.[0]); e.target.value = ""; }} />
-            <span className="drop-icon" aria-hidden>↑</span>
-            <span className="drop-copy"><strong>{batches.length ? "Add the next export" : "Upload Shopify export"}</strong><small>CSV or Excel · click or drop file</small></span>
+          <label className={`drop${over ? " over" : ""}${uploading ? " busy" : ""}`} aria-disabled={uploading}
+            onDragOver={e => { e.preventDefault(); if (!uploading) setOver(true); }} onDragLeave={() => setOver(false)}
+            onDrop={e => { e.preventDefault(); setOver(false); if (!uploading) void load(e.dataTransfer.files[0]); }}>
+            <input type="file" accept=".csv,.xlsx,.xls" disabled={uploading} onChange={e => { void load(e.target.files?.[0]); e.target.value = ""; }} />
+            <span className={`drop-icon${uploading ? " busy-icon" : ""}`} aria-hidden>{uploading ? "" : "↑"}</span>
+            <span className="drop-copy" role={uploading ? "status" : undefined} aria-live="polite"><strong>{uploading ? "Uploading orders…" : batches.length ? "Add the next export" : "Upload Shopify export"}</strong><small>{uploading ? uploadStage : "CSV or Excel · click or drop file"}</small></span>
           </label>
           <label className="field area-field">Area column shows
               <select value={areaMode} onChange={e => setAreaMode(e.target.value as AreaMode)}>
