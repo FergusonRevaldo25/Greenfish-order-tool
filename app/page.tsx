@@ -1,19 +1,20 @@
 ﻿"use client";
 import JSZip from "jszip";
 import { useEffect, useMemo, useState } from "react";
-import { Template, Batch, AreaMode, readExport, groupOrders, readTemplate, place, paginate, fillTemplate, mergeBatch, assignSpare, compactTable, norm } from "@/lib/greenfish";
+import { Template, Batch, AreaMode, readExport, groupOrders, readTemplate, place, paginate, fillTemplate, assignSpare, compactTable, norm } from "@/lib/greenfish";
 
-const SAVED = "greenfish-extra-mapping";
-const DAY = "greenfish-day-v1";
 const today = () => new Date().toISOString().slice(0, 10);
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" });
+type CatalogProduct = { id: string; shopify_product_id?: string | null; canonical_name: string; normalized_name: string; template_header: string | null; status: "mapped" | "unmapped" | "excluded"; active: boolean; product_aliases?: { normalized_alias: string }[]; product_variants?: { id: string; shopify_variant_id?: string | null; sku?: string | null }[] };
 
 export default function Home() {
   const [tpl, setTpl] = useState<Template | null>(null);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [date, setDate] = useState(today());
-  const [ready, setReady] = useState(false);
-  const [saved, setSaved] = useState<Record<string, string>>({});
+  const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [counts, setCounts] = useState({ total: 0, mapped: 0, unmapped: 0, excluded: 0 });
+  const [adminToken, setAdminToken] = useState("");
   const [areaMode, setAreaMode] = useState<AreaMode>("zip");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -24,19 +25,90 @@ export default function Home() {
   useEffect(() => {
     fetch("/template.xlsx").then(r => r.arrayBuffer()).then(b => setTpl(readTemplate(b)))
       .catch(() => setError("The sheet template could not be loaded. Check that public/template.xlsx exists."));
-    try { setSaved(JSON.parse(localStorage.getItem(SAVED) || "{}")); } catch {}
-    try {
-      const d = JSON.parse(localStorage.getItem(DAY) || "null");
-      if (d) { setBatches(d.batches || []); setDate(d.date || today()); }
-    } catch {}
-    setReady(true);
   }, []);
-  // The whole day is kept on this computer, so a refresh or a closed tab loses nothing.
-  useEffect(() => { if (ready) localStorage.setItem(DAY, JSON.stringify({ date, batches })); }, [ready, date, batches]);
+
+  useEffect(() => {
+    const stored = sessionStorage.getItem("greenfish-admin-token");
+    const entered = stored || window.prompt("Enter the Greenfish admin token configured in Vercel:") || "";
+    if (entered) { sessionStorage.setItem("greenfish-admin-token", entered); setAdminToken(entered); }
+  }, []);
+
+  const authHeaders: Record<string, string> = adminToken ? { "x-greenfish-admin": adminToken } : {};
+  async function refreshCatalog() {
+    const response = await fetch("/api/catalog", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Catalog could not be loaded");
+    setCatalog(data.products); setCounts(data.counts); setCatalogLoaded(true);
+  }
+  async function refreshOrders(day: string) {
+    if (!adminToken) return;
+    const response = await fetch(`/api/orders?date=${day}`, { headers: authHeaders, cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Orders could not be loaded");
+    const grouped = new Map<string, Batch>();
+    for (const raw of data.orders || []) {
+      const imp = raw.imports || {};
+      const key = raw.import_id || raw.id;
+      let batch = grouped.get(key);
+      if (!batch) { batch = { id: key, at: imp.imported_at || raw.created_at, fileName: imp.file_name || "Database orders", orders: [], skipped: 0 }; grouped.set(key, batch); }
+      const ship = raw.shipping || {};
+      batch.orders.push({ order: raw.order_number, area: ship.area || "", items: (raw.order_lines || []).map((line: any) => ({ title: line.original_title, qty: Number(line.quantity), variant: line.variant_label || undefined, productId: line.products?.shopify_product_id || line.product_id, variantId: line.product_variants?.shopify_variant_id || line.variant_id, sku: line.product_variants?.sku })), collection: raw.collection, collectionReason: raw.collection ? "method" : "", method: ship.method || "", street: ship.street || "", suburb: ship.suburb || "", city: ship.city || "", province: ship.province || "", zip: ship.zip || "", customer: ship.customer || "", mapsUrl: ship.mapsUrl || "" });
+    }
+    setBatches([...grouped.values()]);
+  }
+  useEffect(() => { refreshCatalog().catch(e => setError(e.message)); }, []);
+  useEffect(() => { if (adminToken) refreshOrders(date).catch(e => setError(e.message)); }, [adminToken, date]);
+  useEffect(() => {
+    if (!adminToken || !catalogLoaded || catalog.length === 0) return;
+    const dayRaw = localStorage.getItem("greenfish-day-v1");
+    const savedRaw = localStorage.getItem("greenfish-extra-mapping");
+    if (!dayRaw && !savedRaw) return;
+    void (async () => {
+      try {
+        const day = dayRaw ? JSON.parse(dayRaw) : null;
+        const oldDate = day?.date || date;
+        for (const batch of day?.batches || []) {
+          const response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders }, body: JSON.stringify({ fileName: `Legacy browser data: ${batch.fileName || "orders"}`, sheetDate: oldDate, orders: batch.orders || [] }) });
+          if (!response.ok) throw new Error((await response.json()).error || "Legacy order migration failed");
+        }
+        if (savedRaw) {
+          const oldSaved = JSON.parse(savedRaw) as Record<string, string>;
+          for (const [name, header] of Object.entries(oldSaved)) {
+            const product = catalog.find(p => p.normalized_name === norm(name));
+            if (!product) continue;
+            const status = header.toUpperCase() === "IGNORE" ? "excluded" : "mapped";
+            await fetch("/api/catalog", { method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders }, body: JSON.stringify({ id: product.id, status, header: status === "mapped" ? header : null }) });
+          }
+        }
+        localStorage.removeItem("greenfish-day-v1"); localStorage.removeItem("greenfish-extra-mapping");
+        if (day?.date) setDate(day.date);
+        await refreshCatalog(); await refreshOrders(oldDate);
+      } catch (e) { setError(`Browser data migration stopped: ${e instanceof Error ? e.message : String(e)}`); }
+    })();
+  }, [adminToken, catalogLoaded, catalog.length]);
+
+  const saved = useMemo(() => {
+    const result: Record<string, string> = {};
+    for (const p of catalog) {
+      const value = !p.active || p.status === "excluded" ? "IGNORE" : p.status === "unmapped" ? "ADD" : p.template_header || "ADD";
+      result[p.normalized_name] = value;
+      for (const a of p.product_aliases || []) result[a.normalized_alias] = value;
+    }
+    return result;
+  }, [catalog]);
+  const identifierRules = useMemo(() => {
+    const result: Record<string, string> = {};
+    for (const p of catalog) {
+      const value = !p.active || p.status === "excluded" ? "IGNORE" : p.status === "unmapped" ? "ADD" : p.template_header || "ADD";
+      for (const id of [p.id, p.shopify_product_id]) if (id) result[id] = value;
+      for (const v of p.product_variants || []) for (const id of [v.id, v.shopify_variant_id, v.sku?.toLowerCase()]) if (id) result[id] = value;
+    }
+    return result;
+  }, [catalog]);
 
   const orders = useMemo(() => batches.flatMap(b => b.orders), [batches]);
   const batchOf = useMemo(() => { const m = new Map<string, Batch>(); batches.forEach(b => b.orders.forEach(o => m.set(o.order, b))); return m; }, [batches]);
-  const placed = useMemo(() => (tpl ? place(orders, tpl, saved, areaMode) : []), [orders, tpl, saved, areaMode]);
+  const placed = useMemo(() => (tpl ? place(orders, tpl, saved, areaMode, identifierRules) : []), [orders, tpl, saved, areaMode, identifierRules]);
   const pages = useMemo(() => paginate(placed), [placed]);
   const tables = useMemo(() => (tpl ? pages.map(pg => compactTable(tpl, pg)) : []), [tpl, pages]);
   const spares = useMemo(() => pages.map(assignSpare), [pages]);
@@ -51,20 +123,28 @@ export default function Home() {
     try {
       const incoming = groupOrders(await readExport(f));
       if (!incoming.length) throw new Error("empty");
-      const r = mergeBatch(batches, incoming, f.name);
-      setBatches(r.batches);
-      setMessage(r.added
-        ? `${r.added} new order${r.added > 1 ? "s" : ""} added${r.skipped ? `. ${r.skipped} already on the sheet, left as they were.` : "."}`
-        : "Nothing new: every order in that file is already on the sheet.");
-    } catch { setError("That file could not be read. Use the orders export from Shopify (CSV or Excel)."); }
+      if (!adminToken) throw new Error("Enter the admin token to save orders.");
+      const response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders }, body: JSON.stringify({ fileName: f.name, sheetDate: date, orders: incoming }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Upload could not be saved");
+      await refreshOrders(date); await refreshCatalog();
+      setMessage(result.duplicate ? "This exact file was already imported." : `${result.added} new order${result.added === 1 ? "" : "s"} saved${result.skipped ? `; ${result.skipped} already existed` : ""}.`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Use a Shopify orders export (CSV or Excel)."); }
   }
   function newDay() {
-    if (!confirm("Start a new day? This clears every order on the current sheet. Download it first if you still need it.")) return;
-    setBatches([]); setDate(today()); setMessage("");
+    setDate(today()); setMessage("");
   }
-  function persist(next: Record<string, string>) { setSaved(next); localStorage.setItem(SAVED, JSON.stringify(next)); }
-  const assign = (title: string, col: string) => persist({ ...saved, [norm(title)]: col });
-  const unassign = (k: string) => { const n = { ...saved }; delete n[k]; persist(n); };
+  async function assign(title: string, col: string) {
+    const product = catalog.find(p => p.normalized_name === norm(title) || (p.product_aliases || []).some(a => a.normalized_alias === norm(title)));
+    if (!product) { setError("This product is not in the database yet. Upload its Shopify catalog first."); return; }
+    try {
+      const status = col.toUpperCase() === "IGNORE" ? "excluded" : col.toUpperCase() === "ADD" ? "unmapped" : "mapped";
+      const response = await fetch("/api/catalog", { method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders }, body: JSON.stringify({ id: product.id, status, header: status === "mapped" ? col : null }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || "Mapping could not be saved");
+      await refreshCatalog();
+    } catch (e) { setError(e instanceof Error ? e.message : "Mapping could not be saved"); }
+  }
+  const unassign = (k: string) => { const p = catalog.find(x => x.normalized_name === k); if (p) void assign(p.canonical_name, "ADD"); };
   async function copy(url: string, id: string) {
     try { await navigator.clipboard.writeText(url); setCopied(id); setTimeout(() => setCopied(""), 1600); } catch {}
   }
@@ -115,6 +195,26 @@ export default function Home() {
       </header>
 
       <main className="wrap">
+        <section className="stats" aria-label="Product catalog">
+          <div className="stat"><b>{counts.total}</b><span>catalog products</span></div>
+          <div className="stat"><b>{counts.mapped}</b><span>mapped</span></div>
+          <div className="stat"><b>{counts.unmapped}</b><span>unmapped</span></div>
+          <div className="stat"><b>{counts.excluded}</b><span>excluded</span></div>
+        </section>
+
+        {catalog.some(p => p.status === "unmapped" && p.active) && (
+          <details className="saved">
+            <summary>Review unmapped catalog products ({counts.unmapped})</summary>
+            {catalog.filter(p => p.status === "unmapped" && p.active).map(p => (
+              <div className="row" key={p.id}><span>{p.canonical_name}</span>
+                <select value="ADD" aria-label={`Column for ${p.canonical_name}`} onChange={e => assign(p.canonical_name, e.target.value)}>
+                  <option value="ADD">ADD (leave unmapped)</option><option value="IGNORE">Exclude</option>
+                  {options.filter(x => x !== "IGNORE").map(x => <option key={x}>{x}</option>)}
+                </select>
+              </div>
+            ))}
+          </details>
+        )}
         <section className="panel">
           <label className={`drop${over ? " over" : ""}`}
             onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}

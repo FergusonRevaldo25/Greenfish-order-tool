@@ -3,9 +3,10 @@ import * as XLSX from "xlsx";
 import Papa from "papaparse";
 
 export type Row = Record<string, string>;
-export type Item = { title: string; qty: number; variant?: string };
+export type Item = { title: string; qty: number; variant?: string; productId?: string; variantId?: string; sku?: string; lineId?: string };
 export type Order = {
   order: string;
+  shopifyOrderId?: string;
   area: string;
   items: Item[];
   collection: boolean;
@@ -45,6 +46,7 @@ export const SPARE_COLUMNS = ["BG", "BH"];
 export const OTHER_COLUMN = "BI";
 /** Not seafood or food: gift cards, merchandise, fees and tools are never added to the sheet. */
 const NON_PRODUCT = /gift card|hoodie|greenfish cap|service fee|turtle programme|test product|courier|braai tong|oyster knife|chopsticks|sushi mat|sauce dish/i;
+export const isNonProductTitle = (title: string) => NON_PRODUCT.test(title);
 
 /** "Yellowtail Fillets | Fresh Fish Box | Wild caught" -> "FRESH YELLOWTAIL FILLETS" */
 export function spareLabel(title: string): string {
@@ -95,7 +97,7 @@ export function groupOrders(rows: Row[]): Order[] {
     if (!id) continue;
     let o = orders.get(id);
     if (!o) {
-      o = { order: id, area: "", items: [], collection: false, collectionReason: "", method: "", street: "", suburb: "", city: "", province: "", zip: "", customer: "", mapsUrl: "" };
+      o = { order: id, shopifyOrderId: g(r, "Id") || g(r, "Order ID") || undefined, area: "", items: [], collection: false, collectionReason: "", method: "", street: "", suburb: "", city: "", province: "", zip: "", customer: "", mapsUrl: "" };
       orders.set(id, o);
     }
     o.method ||= g(r, "Shipping Method");
@@ -107,9 +109,13 @@ export function groupOrders(rows: Row[]): Order[] {
     o.customer ||= g(r, "Shipping Name") || g(r, "Billing Name");
     const title = g(r, "Lineitem name");
     const variant = g(r, "Lineitem variant") || g(r, "Variant");
+    const productId = g(r, "Lineitem product id") || g(r, "Product ID") || g(r, "Product Id");
+    const variantId = g(r, "Lineitem variant id") || g(r, "Variant ID") || g(r, "Variant Id");
+    const sku = g(r, "Lineitem sku") || g(r, "Variant SKU") || g(r, "SKU");
+    const lineId = g(r, "Lineitem id") || g(r, "Line item ID");
     const rawQty = g(r, "Lineitem quantity").replace(/,/g, "");
     const qty = rawQty && /^-?\d+(?:\.\d+)?$/.test(rawQty) ? Number(rawQty) : 0;
-    if (title && Number.isFinite(qty) && qty !== 0) o.items.push({ title, qty, variant: variant || undefined });
+    if (title && Number.isFinite(qty) && qty !== 0) o.items.push({ title, qty, variant: variant || undefined, productId: productId || undefined, variantId: variantId || undefined, sku: sku || undefined, lineId: lineId || undefined });
   }
   for (const o of orders.values()) {
     // A collection is any order whose shipping method says so, or that has no street address at all.
@@ -166,8 +172,12 @@ export function readTemplate(buf: ArrayBuffer): Template {
 }
 
 /* ---------- title -> column ---------- */
-function resolve(title: string, t: Template, saved: Record<string, string>): { header?: string; how: Line["how"] } {
+function resolve(title: string, t: Template, saved: Record<string, string>, item?: Item, identifierRules: Record<string, string> = {}): { header?: string; how: Line["how"] } {
+  const byId = (item?.variantId && identifierRules[item.variantId]) || (item?.productId && identifierRules[item.productId]) || (item?.sku && identifierRules[item.sku.toLowerCase()]);
+  if (byId) return { header: byId, how: "saved" };
   const n = norm(title);
+  // Database-backed catalog choices override the workbook's seed mapping.
+  if (saved[n]) return { header: saved[n], how: "saved" };
   const exact = t.mapping.get(n);
   if (exact) return { header: exact, how: "template" };
   // Shopify appends " - Variant" to the product title: use the longest mapped title that is a prefix.
@@ -177,8 +187,6 @@ function resolve(title: string, t: Template, saved: Record<string, string>): { h
   // A new size/variant of a product the template already knows (all its variants sit in one column).
   const fam = t.families.get(familyOf(title));
   if (fam) return { header: fam, how: "family" };
-  // Choices the user made in the app only fill gaps; they never override the template.
-  if (saved[n]) return { header: saved[n], how: "saved" };
   return { how: "none" };
 }
 
@@ -257,6 +265,12 @@ function dynamicBucket(title: string): DynamicBucket | undefined {
   return undefined;
 }
 
+/** A category destination for catalog products that use the existing automatic section routing. */
+export function automaticProductRoute(title: string): { header: string; category: string } | undefined {
+  const bucket = dynamicBucket(title);
+  return bucket ? { header: categoryHeading(title, bucket), category: bucket } : undefined;
+}
+
 function categoryHeading(title: string, bucket: DynamicBucket): string {
   const text = title.toUpperCase();
   if (bucket === "LIVE") {
@@ -277,7 +291,7 @@ function categoryHeading(title: string, bucket: DynamicBucket): string {
 }
 const routeTitle = (line: Pick<Line, "title" | "variant">) => [line.title, line.variant].filter(Boolean).join(" | ");
 const dynamicKey = (title: string, bucket: DynamicBucket) => `${bucket}|${norm(categoryHeading(title, bucket))}`;
-function allocateDynamic(page: Placed[]) {
+function allocateDynamic(page: Placed[], t?: Template) {
   const columns = new Map<string, string>();
   const headings = new Map<string, string>();
   const overflow = new Set<string>();
@@ -290,7 +304,8 @@ function allocateDynamic(page: Placed[]) {
     const key = dynamicKey(title, bucket);
     if (columns.has(key) || overflow.has(key)) continue;
     const index = next[bucket] || 0;
-    const col = DYNAMIC_SLOTS[bucket][index];
+    const available = t ? DYNAMIC_SLOTS[bucket].filter(col => !t.headers[col]) : DYNAMIC_SLOTS[bucket];
+    const col = available[index];
     next[bucket] = index + 1;
     if (col) { columns.set(key, col); headings.set(col, label); }
     else overflow.add(key);
@@ -309,27 +324,29 @@ function formatQuantities(lines: Pick<Line, "qty" | "entree" | "size">[]): numbe
   if (keys.length === 1 && keys[0] === "") return totals[""];
   return keys.map(k => `${totals[k]}${k}`).join(", ");
 }
-export function place(orders: Order[], t: Template, saved: Record<string, string> = {}, areaMode: AreaMode = "zip"): Placed[] {
+export function place(orders: Order[], t: Template, saved: Record<string, string> = {}, areaMode: AreaMode = "zip", identifierRules: Record<string, string> = {}): Placed[] {
   return orders.map(order => {
     const sums: Record<string, Line[]> = {};
     const lines: Line[] = [];
     for (const it of order.items) {
-      let r = resolve(it.title, t, saved);
+      let r = resolve(it.title, t, saved, it, identifierRules);
       // "IGNORE" only means the template has no column for it, so a choice made in the app may fill it in.
       const choice = saved[norm(it.title)];
       if (r.header?.toUpperCase() === "IGNORE" && choice && choice.toUpperCase() !== "IGNORE") r = { header: choice, how: "saved" };
       const line: Line = { title: it.title, variant: it.variant, qty: it.qty, entree: isEntree(routeTitle({ title: it.title, variant: it.variant })), size: sizeFrom(routeTitle({ title: it.title, variant: it.variant })), how: r.how, header: r.header };
       const bucket = dynamicBucket(routeTitle(line));
-      const col = !bucket && r.header && r.header.toUpperCase() !== "IGNORE" ? columnFor(r.header, it.title, t) : undefined;
+      const col = r.header && r.header.toUpperCase() !== "IGNORE" ? columnFor(r.header, it.title, t) : undefined;
       if (col) {
         const grouped = (sums[col] ||= []);
         grouped.push(line);
+      } else if (r.header?.toUpperCase() === "ADD") {
+        line.header = "ADD"; line.spare = spareLabel(it.title); line.how = "none";
+      } else if (isNonProductTitle(routeTitle(line))) {
+        line.ignored = true; line.header = "IGNORE";
       } else if (bucket) {
         line.how = "automatic";
         line.header = categoryHeading(routeTitle(line), bucket);
         line.spare = spareLabel(it.title); // used only if this section runs out of template columns
-      } else if (NON_PRODUCT.test(routeTitle(line))) {
-        line.ignored = true; line.header = "IGNORE";
       } else {
         line.spare = spareLabel(it.title); // no column of its own: add it in a spare column
         if (!r.header) line.how = "none"; else if (r.header.toUpperCase() !== "IGNORE") line.how = "none";
@@ -401,13 +418,13 @@ export async function fillTemplate(t: Template, page: Placed[], opts: { date: st
       return pieces.join("");
     });
   };
-  const dynamic = allocateDynamic(page);
+  const dynamic = allocateDynamic(page, t);
   const spare = assignSpare(page);
   xml = setCell(xml, "C1", opts.date);
   xml = setCell(xml, "G1", `PAGE:  ${opts.pageNo}  OF  ${opts.pageCount}`);
 
   const allDynamicCols = Object.values(DYNAMIC_SLOTS).flat();
-  for (const col of allDynamicCols) xml = setCell(xml, `${col}3`, "");
+  for (const col of allDynamicCols) if (!t.headers[col]) xml = setCell(xml, `${col}3`, "");
 
   for (const [col, label] of dynamic.headings) xml = setCell(xml, `${col}3`, label);
 
@@ -420,7 +437,7 @@ export async function fillTemplate(t: Template, page: Placed[], opts: { date: st
     const values = new Map<string, Line[]>();
     for (const line of p.lines) {
       const title = routeTitle(line);
-      const bucket = dynamicBucket(title);
+      const bucket = line.how === "automatic" ? dynamicBucket(title) : undefined;
       if (bucket) {
         const col = dynamic.columns.get(dynamicKey(title, bucket));
         if (col) {
@@ -468,7 +485,7 @@ const colNum = (l: string) => l.split("").reduce((n, c) => n * 26 + c.charCodeAt
 /** A compact view of one sheet: only the products that were actually ordered become columns. */
 export function compactTable(t: Template, page: Placed[]) {
   const spare = assignSpare(page);
-  const dynamic = allocateDynamic(page);
+  const dynamic = allocateDynamic(page, t);
   const cols = new Map<string, string>(); // column letter -> product name
   for (const p of page) for (const c of Object.keys(p.cells)) cols.set(c, t.headers[c] || c);
   for (const [col, label] of dynamic.headings) cols.set(col, label);
@@ -479,7 +496,7 @@ export function compactTable(t: Template, page: Placed[]) {
     const dynamicLines = new Map<string, Line[]>();
     for (const l of p.lines) {
       const title = routeTitle(l);
-      const bucket = dynamicBucket(title);
+      const bucket = l.how === "automatic" ? dynamicBucket(title) : undefined;
       const col = bucket ? dynamic.columns.get(dynamicKey(title, bucket)) : undefined;
       if (col) (dynamicLines.get(col) || (dynamicLines.set(col, []), dynamicLines.get(col)!)).push(l);
     }
