@@ -25,7 +25,7 @@ export async function db<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export function requireAdmin(req: Request) {
-  const expected = process.env.GREENFISH_ADMIN_TOKEN;
-  if (!expected) throw new Error("GREENFISH_ADMIN_TOKEN is not configured.");
+  const expected = process.env.GREENFISH_ACCESS_CODE || process.env.GREENFISH_ADMIN_TOKEN;
+  if (!expected) throw new Error("GREENFISH_ACCESS_CODE is not configured.");
   if (req.headers.get("x-greenfish-admin") !== expected) throw new Error("Unauthorized");
 }

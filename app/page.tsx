@@ -220,16 +220,16 @@ export default function Home() {
             <div className="auth-mark">G</div>
             <div className="auth-content">
               <span className="eyebrow">PRIVATE TEAM ACCESS</span>
-              <h2>Sign in to the delivery sheet</h2>
-              <p>Enter the team access token supplied by your Greenfish admin.</p>
+              <h2>Open the delivery sheet</h2>
+              <p>Enter the simple team access code shared by your Greenfish admin.</p>
               <form className="auth-form" onSubmit={e => { e.preventDefault(); void connectAdmin(tokenDraft); }}>
-                <label className="field" htmlFor="admin-token">Team access token
-                  <input id="admin-token" type="password" autoComplete="current-password" value={tokenDraft} onChange={e => setTokenDraft(e.target.value)} placeholder="Enter access token" />
+                <label className="field" htmlFor="admin-token">Team access code
+                  <input id="admin-token" type="password" autoComplete="current-password" value={tokenDraft} onChange={e => setTokenDraft(e.target.value)} placeholder="Enter access code" />
                 </label>
                 <button className="btn primary" type="submit" disabled={connecting || !tokenDraft.trim()}>{connecting ? "Connecting…" : "Continue"}</button>
               </form>
               {error && <div className="error" role="alert">{error}</div>}
-              <span className="auth-note">Your token stays in this browser tab.</span>
+              <span className="auth-note">This code is separate from the Supabase credentials and stays in this browser tab.</span>
             </div>
           </section>
         ) : (
