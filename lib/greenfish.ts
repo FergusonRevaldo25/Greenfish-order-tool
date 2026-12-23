@@ -232,6 +232,7 @@ const DYNAMIC_SLOTS: Record<DynamicBucket, string[]> = {
 
 function categoryFor(title: string): DynamicBucket | undefined {
   const text = title.toUpperCase();
+  if (/\bTROUT\b/.test(text)) return "FROZEN";
   if (/\bPRAWNS?\b/.test(text)) return "PRAWNS";
   // Keep product forms in their own sections, even when their titles also say fresh or frozen.
   if (/\bPREMIUM\s+(?:PORTION|FILLET)\s+RANGE\b|\bPREMIUM\s+PACK\b|\bPREM\s+(?:PORTION|FILLET|PACK)\b/.test(text)) return "PREM";
@@ -239,7 +240,7 @@ function categoryFor(title: string): DynamicBucket | undefined {
   // Seafood sold as tail meat stays seafood; MEAT is for cured meat products.
   if (/\b(PRAWN|CRAB|LOBSTER|MUSSEL|OYSTER|SCALLOP|SQUID|OCTOPUS)\b.*\bMEAT\b/.test(text)) return undefined;
   if (/\bCURED\s*MEAT\b|\bSAUSAGE\b|\bSALAMI\b|\bBACON\b|\bHAM\b|\bPASTRAMI\b|\bVENISON\s+(?:MINCE|BURGER|BOEREWORS)\b/.test(text)) return "MEAT";
-  if (/\bJAPANESE\b|\bSUSHI\b|\bSASHIMI\b|\bNORI\b|\bWASABI\b|\bMISO\b/.test(text)) return "JAP";
+  if (/\bJAPANESE\b|\bSUSHI\b|\bSASHIMI\b|\bNORI\b|\bWASABI\b|\bMISO\b|\bRICE\s+VINEGAR\b/.test(text)) return "JAP";
   return undefined;
 }
 function isFishProduct(title: string): boolean {
