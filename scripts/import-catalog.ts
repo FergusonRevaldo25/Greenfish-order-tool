@@ -20,9 +20,8 @@ const raw = fs.readFileSync(input, "utf8");
 const rows = Papa.parse<Record<string, string>>(raw, { header: true, skipEmptyLines: true }).data;
 const workbook = XLSX.readFile("public/template.xlsx");
 const mapSheet = workbook.Sheets.mapping;
-if (!mapSheet) throw new Error("public/template.xlsx must include a mapping sheet.");
 const mapping = new Map<string, string>();
-for (const row of XLSX.utils.sheet_to_json<any[]>(mapSheet, { header: 1, defval: "" }).slice(1))
+if (mapSheet) for (const row of XLSX.utils.sheet_to_json<any[]>(mapSheet, { header: 1, defval: "" }).slice(1))
   if (row[0] && row[1]) mapping.set(norm(String(row[0])), String(row[1]).trim());
 
 const products = new Map<string, any>();

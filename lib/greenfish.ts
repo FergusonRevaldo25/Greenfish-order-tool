@@ -232,7 +232,7 @@ const DYNAMIC_SLOTS: Record<DynamicBucket, string[]> = {
 
 function categoryFor(title: string): DynamicBucket | undefined {
   const text = title.toUpperCase();
-  if (/\bTROUT\b/.test(text)) return "FROZEN";
+  if (/\b(TROUT|CRAYFISH)\b/.test(text)) return "FROZEN";
   if (/\bPRAWNS?\b/.test(text)) return "PRAWNS";
   // Keep product forms in their own sections, even when their titles also say fresh or frozen.
   if (/\bPREMIUM\s+(?:PORTION|FILLET)\s+RANGE\b|\bPREMIUM\s+PACK\b|\bPREM\s+(?:PORTION|FILLET|PACK)\b/.test(text)) return "PREM";
@@ -345,6 +345,10 @@ export function place(orders: Order[], t: Template, saved: Record<string, string
       if (col) {
         const grouped = (sums[col] ||= []);
         grouped.push(line);
+      } else if (r.header?.toUpperCase() === "ADD" && bucket) {
+        line.how = "automatic";
+        line.header = categoryHeading(routeTitle(line), bucket);
+        line.spare = spareLabel(it.title);
       } else if (r.header?.toUpperCase() === "ADD") {
         line.header = "ADD"; line.spare = spareLabel(it.title); line.how = "none";
       } else if (isNonProductTitle(routeTitle(line))) {
