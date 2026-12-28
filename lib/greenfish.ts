@@ -234,7 +234,7 @@ function categoryFor(title: string): DynamicBucket | undefined {
   const text = title.toUpperCase();
   // Frozen status on seafood titles takes precedence over secondary JAP/product tags.
   if (/\bSUPER\s+FROZEN\b/.test(text) && /\bTUNA\b/.test(text)) return "FROZEN";
-  if (/\b(TROUT|CRAYFISH)\b/.test(text)) return "FROZEN";
+  if (/\b(TROUT|CRAYFISH|SMOKED\s+TUNA|SPRING\s+ROLLS?)\b/.test(text)) return "FROZEN";
   if (/\bPRAWNS?\b/.test(text)) return "PRAWNS";
   // Keep product forms in their own sections, even when their titles also say fresh or frozen.
   if (/\bPREMIUM\s+(?:PORTION|FILLET)\s+RANGE\b|\bPREMIUM\s+PACK\b|\bPREM\s+(?:PORTION|FILLET|PACK)\b/.test(text)) return "PREM";
