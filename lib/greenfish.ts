@@ -232,6 +232,8 @@ const DYNAMIC_SLOTS: Record<DynamicBucket, string[]> = {
 
 function categoryFor(title: string): DynamicBucket | undefined {
   const text = title.toUpperCase();
+  // Frozen status on seafood titles takes precedence over secondary JAP/product tags.
+  if (/\bSUPER\s+FROZEN\b/.test(text) && /\bTUNA\b/.test(text)) return "FROZEN";
   if (/\b(TROUT|CRAYFISH)\b/.test(text)) return "FROZEN";
   if (/\bPRAWNS?\b/.test(text)) return "PRAWNS";
   // Keep product forms in their own sections, even when their titles also say fresh or frozen.
@@ -244,7 +246,7 @@ function categoryFor(title: string): DynamicBucket | undefined {
   return undefined;
 }
 function isFishProduct(title: string): boolean {
-  return /\b(FISH|FILLET|STEAK|SALMON|TUNA|HAKE|KINGKLIP|YELLOWTAIL|SNOEK|SOLE|TROUT|SARDINE|MARLIN|MOONFISH|DORADO|STUMPNOSE|KABELJOU|BASS|GURNARD|SAILFISH|BUTTERFISH|MONKFISH|LOBSTERS?|SQUID|OCTOPUS|SCALLOPS?|CRABS?|OYSTERS?|MUSSELS?|ABALONE)\b/i.test(title);
+  return /\b(FISH|FILLET|STEAK|SALMON|TUNA|HAKE|KINGKLIP|YELLOWTAIL|SNOEK|SOLE|TROUT|SARDINES?|MARLIN|MOONFISH|DORADO|STUMPNOSE|KABELJOU|BASS|GURNARD|SAILFISH|BUTTERFISH|MONKFISH|LOBSTERS?|LANGOUSTINES?|SCAMPI|SQUID|OCTOPUS|SCALLOPS?|CRABS?|OYSTERS?|MUSSELS?|ABALONE)\b/i.test(title);
 }
 
 function dynamicBucket(title: string): DynamicBucket | undefined {
